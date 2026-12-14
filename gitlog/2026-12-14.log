@@ -1,0 +1,30 @@
+14:28:08 | f0dd6fcc | 开始 | cwd=. | git status --short --branch
+14:28:08 | f0dd6fcc | 结束 | exit=0 | 确认当前分支与工作区状态
+14:28:08 | db57ed69 | 开始 | cwd=. | git remote -v
+14:28:08 | db57ed69 | 结束 | exit=0 | 查看远程仓库配置（无远程）
+14:29:47 | c954af6c | 开始 | cwd=. | git show HEAD:backend/app/logging_config.py
+14:29:47 | c954af6c | 结束 | exit=0 | 读取旧版本 app/logging_config.py 用于回归验证
+14:29:47 | b3f2e275 | 开始 | cwd=. | git show HEAD:backend/app/config.py
+14:29:47 | b3f2e275 | 结束 | exit=0 | 读取旧版本 app/config.py 用于回归验证
+14:29:47 | 6923d221 | 开始 | cwd=. | git show HEAD:backend/app/main.py
+14:29:47 | 6923d221 | 结束 | exit=0 | 读取旧版本 app/main.py 用于回归验证
+14:30:30 | fda86468 | 开始 | cwd=. | git add backend gitlog
+14:30:30 | fda86468 | 结束 | exit=0 | 暂存日志修复与测试改动
+14:30:30 | b67043cf | 开始 | cwd=. | git diff --cached --check
+14:30:30 | b67043cf | 结束 | exit=0 | 差异检查通过
+14:30:30 | 5f013ae5 | 开始 | cwd=. | git diff --cached --stat
+14:30:30 | 5f013ae5 | 结束 | exit=0 | 列出暂存文件
+14:30:30 | e72d58dd | 开始 | cwd=. | git commit -m fix(api): 修复配置日志丢失并让请求 ID 在日志创建时注入 -m P3：get_settings() 在日志系统初始化前打日志，首次启动时该日志丢失。改为在 setup_logging 之后由 create_app 输出配置摘要。
+
+P2：原测试手动给 caplog 添加过滤器，无法证明生产配置有效。改用 LogRecord 工厂在日志创建时注入 request_id，删除测试中的手动过滤器，并新增直接校验控制台输出与配置日志的测试。
+14:30:30 | e72d58dd | 结束 | exit=0 | 提交审查修复
+14:30:30 | b1be9b7e | 开始 | cwd=. | git log --oneline main..feat/backend-skeleton
+14:30:30 | b1be9b7e | 结束 | exit=0 | 查看分支提交历史
+14:30:53 | cab10b14 | 开始 | cwd=. | git switch main
+14:30:53 | cab10b14 | 结束 | exit=1 | 执行失败
+14:31:35 | ed55aac7 | 开始 | cwd=. | git restore gitlog/2026-12-14.log
+14:31:35 | ed55aac7 | 结束 | exit=0 | 还原日志文件以便切换分支（完整日志已暂存在备份中）
+14:31:35 | 0d8acc2d | 开始 | cwd=. | git switch main
+14:31:35 | 0d8acc2d | 结束 | exit=0 | 切换到 main
+14:31:35 | 8d3756d6 | 开始 | cwd=. | git merge --squash feat/backend-skeleton
+14:31:35 | 8d3756d6 | 结束 | exit=0 | squash 合并功能分支到暂存区
