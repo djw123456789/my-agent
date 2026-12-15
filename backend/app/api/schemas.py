@@ -10,3 +10,17 @@ class HealthOut(BaseModel):
 
     status: str = Field(description="服务进程状态，正常时为 ok")
     version: str = Field(description="当前服务版本号")
+
+
+class ErrorBody(BaseModel):
+    """统一错误详情结构。"""
+
+    code: str = Field(description="稳定的机器可读错误码，例如 REPLY_TIMEOUT")
+    message: str = Field(description="面向用户的中文错误说明")
+    request_id: str = Field(description="服务端生成的请求 ID，用于按 ID 检索日志")
+
+
+class ErrorResponse(BaseModel):
+    """所有非 2xx 接口响应统一采用的错误包裹模型。"""
+
+    error: ErrorBody = Field(description="错误详情对象")
