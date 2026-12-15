@@ -37,6 +37,10 @@ jobs:
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
+          if [ -z "$(printf '%s' "$PR_TITLE" | tr -d '[:space:]')" ]; then
+            echo "PR title must not be empty" >&2
+            exit 1
+          fi
           printf '%s\n' "$PR_TITLE" | npx --yes @commitlint/cli@19 \
             --config commitlint.config.mjs --verbose
 

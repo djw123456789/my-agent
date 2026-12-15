@@ -5,6 +5,8 @@
  * 通过 npx 运行 commitlint 出现 extends 预设模块解析失败。
  */
 export default {
+  // 关闭内置默认忽略规则，禁止 Merge / Revert "..." / fixup! / 纯版本号等非约定式标题绕过校验
+  defaultIgnores: false,
   parserPreset: {
     parserOpts: {
       // 支持 <type>: <摘要>、<type>(<scope>): <摘要> 以及破坏性变更 <type>!: / <type>(<scope>)!:
