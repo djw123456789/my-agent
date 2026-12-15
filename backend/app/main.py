@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app import __version__
+from app.api.errors import register_error_handlers
 from app.api.middleware import request_context_middleware
 from app.api.routes import health_router
 from app.config import Settings, get_settings
@@ -53,6 +54,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = resolved_settings
 
     app.middleware("http")(request_context_middleware)
+    register_error_handlers(app)
     app.include_router(health_router)
 
     logger.info("应用实例组装完成 version=%s", __version__)

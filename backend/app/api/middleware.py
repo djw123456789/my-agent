@@ -8,13 +8,11 @@ import uuid
 from collections.abc import Awaitable, Callable
 
 from fastapi import Request, Response
-from fastapi.responses import JSONResponse
 
+from app.api.errors import REQUEST_ID_HEADER, error_response
 from app.logging_config import request_id_var
 
 logger = logging.getLogger(__name__)
-
-REQUEST_ID_HEADER = "X-Request-ID"
 
 
 def new_request_id() -> str:
@@ -42,16 +40,7 @@ async def request_context_middleware(
             response = await call_next(request)
         except Exception:
             logger.exception("请求处理出现未捕获异常 %s %s", request.method, request.url.path)
-            response = JSONResponse(
-                status_code=500,
-                content={
-                    "error": {
-                        "code": "INTERNAL_ERROR",
-                        "message": "服务内部错误",
-                        "request_id": request_id,
-                    }
-                },
-            )
+            response = error_response(500, "INTERNAL_ERROR", "服务内部错误")
 
         response.headers[REQUEST_ID_HEADER] = request_id
         elapsed_ms = (time.perf_counter() - started_at) * 1000
