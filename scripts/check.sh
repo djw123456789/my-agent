@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# 仓库基础质量检查脚本：供开发者本地提交前自检与 GitHub Actions CI 统一调用。
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# 输出带时间戳的普通追踪日志。
+log_info() {
+  printf '%s [INFO]  [check] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"
+}
+
+# 输出带时间戳的错误追踪日志到标准错误流。
+log_error() {
+  printf '%s [ERROR] [check] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >&2
+}
+
+# 检查必需的命令行工具是否已安装。
+require_command() {
+  local cmd="$1"
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    log_error "未找到必需工具: ${cmd}，请先按 README.md 安装后再运行检查"
+    exit 1
+  fi
+}
+
+# 执行后端依赖锁校验、静态规范检查、格式校验与单元测试。
+run_backend_checks() {
+  local backend_dir="${REPO_ROOT}/backend"
+  log_info "开始后端质量检查 dir=${backend_dir}"
+
+  require_command uv
+
+  log_info "步骤 1/4：校验 uv.lock 锁文件并同步虚拟环境"
+  uv --directory "${backend_dir}" sync --locked
+
+  log_info "步骤 2/4：执行 Ruff 静态代码规范检查"
+  uv --directory "${backend_dir}" run --locked ruff check .
+
+  log_info "步骤 3/4：执行 Ruff 代码格式一致性检查"
+  uv --directory "${backend_dir}" run --locked ruff format --check .
+
+  log_info "步骤 4/4：执行 Pytest 单元测试"
+  uv --directory "${backend_dir}" run --locked pytest -v
+
+  log_info "后端质量检查通过"
+}
+
+# 主入口：按模块依次运行当前仓库的全部基础质量门禁。
+main() {
+  log_info "启动仓库基础检查 repo_root=${REPO_ROOT}"
+  run_backend_checks
+  log_info "全部基础检查通过"
+}
+
+main "$@"
