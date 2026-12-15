@@ -28,3 +28,29 @@ P2：原测试手动给 caplog 添加过滤器，无法证明生产配置有效�
 14:31:35 | 0d8acc2d | 结束 | exit=0 | 切换到 main
 14:31:35 | 8d3756d6 | 开始 | cwd=. | git merge --squash feat/backend-skeleton
 14:31:35 | 8d3756d6 | 结束 | exit=0 | squash 合并功能分支到暂存区
+14:31:35 | 2855f37a | 开始 | cwd=. | git add gitlog
+14:31:35 | 2855f37a | 结束 | exit=0 | 暂存补齐后的当日日志
+14:31:35 | 840b8b06 | 开始 | cwd=. | git commit -m feat(api): 搭建后端基础骨架、请求日志中间件与健康检查接口 -m 初始化 backend 工程（uv、FastAPI、Pydantic Settings、pytest、ruff），提供环境变量配置加载、基于 ContextVar 与 LogRecord 工厂的全链路请求 ID 日志、请求中间件（耗时日志、未捕获异常 500 兜底）以及 GET /health 接口。
+
+包含审查修复：配置日志移到日志初始化之后输出；请求 ID 在日志创建时注入，测试不再手动添加过滤器。
+
+来源分支：feat/backend-skeleton（d69e71b、5c85bed）
+14:31:35 | 840b8b06 | 结束 | exit=0 | squash 合并提交到 main
+14:31:53 | 0f1c22c7 | 开始 | cwd=. | git diff --stat main feat/backend-skeleton -- backend
+14:31:53 | 0f1c22c7 | 结束 | exit=0 | 确认 main 与功能分支 backend 代码无差异
+14:31:54 | b27f868f | 开始 | cwd=. | git branch -D feat/backend-skeleton
+14:31:54 | b27f868f | 结束 | exit=0 | 删除已 squash 合并的功能分支
+14:31:54 | cd9a3922 | 开始 | cwd=. | git log --oneline
+14:31:54 | cd9a3922 | 结束 | exit=0 | 查看 main 提交历史
+14:31:54 | 8d425620 | 开始 | cwd=. | git status --short --branch
+14:31:54 | 8d425620 | 结束 | exit=0 | 确认工作区状态
+14:37:48 | b7194ed0 | 开始 | cwd=. | git config --global --get credential.helper
+14:37:48 | b7194ed0 | 结束 | exit=1 | 执行失败
+17:03:00 | c20101 | 开始 | cwd=/Users/djw/Documents/shixi | git -C /Users/djw/Documents/python_workspace/learn_recent/my-agent status --short --branch
+17:03:04 | c20101 | 结束 | exit=128 | 沙盒未授权读取仓库目录
+17:03:05 | c20102 | 开始 | cwd=/Users/djw/Documents/shixi | git -C /Users/djw/Documents/python_workspace/learn_recent/my-agent status --short --branch
+17:03:10 | c20102 | 结束 | exit=0 | 确认 main 已关联并同步 origin/main
+17:03:11 | c20103 | 开始 | cwd=/Users/djw/Documents/shixi | git -C /Users/djw/Documents/python_workspace/learn_recent/my-agent log --oneline --decorate -3
+17:03:15 | c20103 | 结束 | exit=128 | 沙盒未授权读取仓库目录
+17:03:16 | c20104 | 开始 | cwd=/Users/djw/Documents/shixi | git -C /Users/djw/Documents/python_workspace/learn_recent/my-agent log --oneline --decorate -3
+17:03:20 | c20104 | 结束 | exit=0 | 确认 main 与 origin/main 均指向合并提交 c0f412b
