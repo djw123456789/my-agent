@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 
 class AppError(Exception):
     """可预期业务异常的基类。
@@ -16,10 +18,19 @@ class AppError(Exception):
     code: str = "INTERNAL_ERROR"
     status_code: int = 500
     default_message: str = "服务内部错误"
+    default_headers: Mapping[str, str] | None = None
 
-    def __init__(self, message: str | None = None) -> None:
-        """初始化业务异常实例，记录最终向客户端展示的提示文案。"""
+    def __init__(
+        self,
+        message: str | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
+        """初始化业务异常实例，记录提示文案并复制附加协议头以防类属性被意外篡改。"""
         self.message = message or self.default_message
+        resolved_headers = headers if headers is not None else self.default_headers
+        self.headers: dict[str, str] | None = (
+            dict(resolved_headers) if resolved_headers is not None else None
+        )
         super().__init__(self.message)
 
 
@@ -29,6 +40,7 @@ class UnauthorizedError(AppError):
     code = "UNAUTHORIZED"
     status_code = 401
     default_message = "访问令牌缺失或无效"
+    default_headers = {"WWW-Authenticate": "Bearer"}
 
 
 class ConversationNotFoundError(AppError):

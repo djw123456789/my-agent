@@ -10,7 +10,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.schemas import ErrorBody, ErrorResponse
-from app.config import Settings
 from app.errors import (
     AppError,
     ConversationBusyError,
@@ -22,6 +21,7 @@ from app.errors import (
     UnauthorizedError,
 )
 from app.main import create_app
+from tests.conftest import make_settings
 
 REQUEST_ID_PATTERN = re.compile(r"^req_[0-9a-f]{16}$")
 
@@ -31,11 +31,6 @@ class ProbePayload(BaseModel):
 
     count: int = Field(gt=0)
     tag: str = Field(pattern=r"^[a-z]+$")
-
-
-def make_settings() -> Settings:
-    """构造隔离的测试配置，不读取本地 .env 文件。"""
-    return Settings(_env_file=None, log_level="INFO")  # type: ignore[call-arg]
 
 
 def assert_unified_error(

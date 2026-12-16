@@ -11,17 +11,11 @@ import pytest
 from pydantic import ValidationError
 
 from app import __version__
-from app.config import Settings, get_settings
+from app.config import get_settings
 from app.main import create_app
+from tests.conftest import TEST_ACCESS_TOKEN, make_settings
 
 REQUEST_ID_PATTERN = re.compile(r"^req_[0-9a-f]{16}$")
-
-
-def make_settings(**overrides: object) -> Settings:
-    """构造隔离的测试配置，不读取本地 .env 文件。"""
-    defaults: dict[str, object] = {"log_level": "DEBUG"}
-    defaults.update(overrides)
-    return Settings(_env_file=None, **defaults)  # type: ignore[arg-type]
 
 
 async def test_health_returns_ok_and_request_id_header() -> None:
@@ -109,6 +103,7 @@ def test_config_log_is_emitted_after_logging_setup(
     """验证从环境变量加载配置时，“配置加载完成”日志不会因日志系统尚未初始化而丢失。"""
     monkeypatch.chdir(tmp_path)  # 避免读到开发者本地的 backend/.env
     monkeypatch.setenv("MY_AGENT_LOG_LEVEL", "info")
+    monkeypatch.setenv("MY_AGENT_ACCESS_TOKEN", TEST_ACCESS_TOKEN)
     get_settings.cache_clear()
     try:
         create_app()
@@ -117,6 +112,7 @@ def test_config_log_is_emitted_after_logging_setup(
 
     output = capsys.readouterr().out
     assert "配置加载完成 source=env log_level=INFO" in output
+    assert TEST_ACCESS_TOKEN not in output
 
 
 async def test_unhandled_exception_returns_500_with_request_id() -> None:

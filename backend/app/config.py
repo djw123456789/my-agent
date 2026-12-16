@@ -1,7 +1,7 @@
 """服务端运行配置加载与校验。
 
 所有配置项通过环境变量（前缀 ``MY_AGENT_``）或 ``backend/.env`` 注入，
-仓库仅保留 ``.env.example`` 配置样例。
+仓库仅保留 ``.env.example`` 配置样例，敏感凭据由部署环境提供。
 """
 
 from __future__ import annotations
@@ -9,17 +9,19 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
+
+MIN_ACCESS_TOKEN_CHARS = 16
 
 
 class Settings(BaseSettings):
     """服务端全局配置类。
 
     字段对应的环境变量名为 ``MY_AGENT_<字段名大写>``，
-    例如 ``log_level`` 对应 ``MY_AGENT_LOG_LEVEL``。
+    例如 ``access_token`` 对应 ``MY_AGENT_ACCESS_TOKEN``。
     """
 
     model_config = SettingsConfigDict(
@@ -27,9 +29,28 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        # 配置校验失败时不在异常文本中打印原始输入值，防止启动报错日志泄露半截密钥或令牌
+        hide_input_in_errors=True,
     )
 
+    # 个人访问令牌（必填），使用 SecretStr 防止在 repr 或校验错误中暴露明文
+    access_token: SecretStr
     log_level: LogLevel = "INFO"
+
+    @field_validator("access_token", mode="after")
+    @classmethod
+    def validate_access_token(cls, value: SecretStr) -> SecretStr:
+        """校验访问令牌长度不低于最小阈值，且仅由可见 ASCII 非空白字符组成（符合 HTTP 头规范）。"""
+        raw = value.get_secret_value()
+        if (
+            len(raw) < MIN_ACCESS_TOKEN_CHARS
+            or not raw.isascii()
+            or any(ch.isspace() or not ch.isprintable() for ch in raw)
+        ):
+            raise ValueError(
+                f"访问令牌长度至少为 {MIN_ACCESS_TOKEN_CHARS} 位，且仅能包含可见 ASCII 非空白字符"
+            )
+        return value
 
     @field_validator("log_level", mode="before")
     @classmethod
@@ -49,4 +70,4 @@ def get_settings() -> Settings:
     注意：此函数在日志系统初始化之前调用（日志级别本身来自配置），
     因此这里不打日志；配置摘要由 ``create_app`` 在 ``setup_logging`` 之后输出。
     """
-    return Settings()
+    return Settings()  # type: ignore[call-arg]
