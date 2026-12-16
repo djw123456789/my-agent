@@ -49,7 +49,13 @@ class BeginTurnResult:
 
 
 class ConversationStore(Protocol):
-    """对话服务所依赖的会话存储抽象协议。"""
+    """对话服务所依赖的会话存储抽象协议。
+
+    事务边界约定（适用于内存锁与后续 SQLite 实现）：
+    - ``begin_turn``、``complete_turn``、``fail_turn`` 各自构成独立的原子短写事务；
+    - 外部模型/工具执行期间不跨越存储事务；
+    - ``fail_turn`` 为条件迁移（仅 ``running -> failed | interrupted``），不覆盖 ``completed``。
+    """
 
     def create_conversation(self, title: str | None = None) -> Conversation:
         """创建会话并返回快照。"""
@@ -81,8 +87,8 @@ class ConversationStore(Protocol):
         """原子地写入本轮用户消息与助手回复，更新轮次完成状态与会话活动时间。"""
         ...
 
-    def fail_turn(self, turn_id: str, status: TurnStatus, error_code: str) -> None:
-        """将运行中的轮次标记为失败或中断，释放单会话互斥占用。"""
+    def fail_turn(self, turn_id: str, status: TurnStatus, error_code: str) -> bool:
+        """仅当轮次仍处于 ``running`` 时将其标记为失败或中断；若已完成则不覆盖并返回 False。"""
         ...
 
     def get_turn_messages(self, turn_id: str) -> tuple[Message, Message]:
@@ -245,15 +251,16 @@ class InMemoryConversationStore:
         return BeginTurnResult(turn=snapshot, replayed=False)
 
     def complete_turn(self, turn_id: str, reply_text: str) -> tuple[Message, Message]:
-        """写入用户消息与助手回复，推进轮次为 completed，并更新会话活动顺序与自动标题。"""
+        """原子地写入用户消息与助手回复，推进轮次为 completed，并更新会话活动顺序与自动标题。"""
         with self._lock:
             turn = self._turns[turn_id]
             if turn.status != TurnStatus.RUNNING:
                 logger.error("完成轮次时状态非法 turn_id=%s status=%s", turn_id, turn.status)
                 raise RuntimeError(f"Turn {turn_id} is not in running state")
 
-            now = utc_now()
+            conversation = self._conversations[turn.conversation_id]
             conv_messages = self._messages[turn.conversation_id]
+            now = utc_now()
             next_seq = len(conv_messages) + 1
 
             user_msg = Message(
@@ -274,22 +281,25 @@ class InMemoryConversationStore:
                 content=reply_text,
                 created_at=now,
             )
-            conv_messages.extend((user_msg, reply_msg))
+            user_copy, reply_copy = replace(user_msg), replace(reply_msg)
+            new_title = (
+                _collapse_single_line(turn.user_text)[:TITLE_MAX_CHARS] or DEFAULT_TITLE
+                if (next_seq == 1 and not conversation.has_custom_title)
+                else None
+            )
 
+            # 所有对象准备无误后一次性提交内存状态变更，避免中途异常留下半截写入
+            conv_messages.extend((user_msg, reply_msg))
             turn.status = TurnStatus.COMPLETED
             turn.finished_at = now
-
-            conversation = self._conversations[turn.conversation_id]
             conversation.updated_at = now
             self._activity_seq += 1
             self._activity_order[conversation.id] = self._activity_seq
-            if next_seq == 1 and not conversation.has_custom_title:
-                auto_title = _collapse_single_line(turn.user_text)[:TITLE_MAX_CHARS]
-                conversation.title = auto_title or DEFAULT_TITLE
+            if new_title is not None:
+                conversation.title = new_title
                 conversation.has_custom_title = True
 
             total_messages = len(conv_messages)
-            user_copy, reply_copy = replace(user_msg), replace(reply_msg)
 
         logger.info(
             "轮次完成并写入历史 turn_id=%s conversation_id=%s total_messages=%d",
@@ -299,19 +309,32 @@ class InMemoryConversationStore:
         )
         return user_copy, reply_copy
 
-    def fail_turn(self, turn_id: str, status: TurnStatus, error_code: str) -> None:
-        """将运行中的轮次标记为失败或中断并记录错误码。"""
+    def fail_turn(self, turn_id: str, status: TurnStatus, error_code: str) -> bool:
+        """条件释放运行中轮次（对应 SQLite ``WHERE id = ? AND status = 'running'``）。
+
+        若轮次在 ``complete_turn`` 中已完成提交（``completed``），即使后续返回阶段发生异常，
+        此处也绝不回退覆盖已完成状态，从而保证后续客户端重试可安全走幂等重放。
+        """
         with self._lock:
-            turn = self._turns[turn_id]
+            turn = self._turns.get(turn_id)
+            if turn is None or turn.status != TurnStatus.RUNNING:
+                current = turn.status if turn is not None else "missing"
+                logger.info(
+                    "跳过轮次失败状态更新，当前已非运行态 turn_id=%s current_status=%s",
+                    turn_id,
+                    current,
+                )
+                return False
             turn.status = status
             turn.error_code = error_code
             turn.finished_at = utc_now()
         logger.warning(
-            "轮次未完成 turn_id=%s status=%s error_code=%s",
+            "轮次未完成并已释放运行态 turn_id=%s status=%s error_code=%s",
             turn_id,
             status,
             error_code,
         )
+        return True
 
     def get_turn_messages(self, turn_id: str) -> tuple[Message, Message]:
         """读取指定已完成轮次的两条消息（用户消息在前，助手回复在后）。"""

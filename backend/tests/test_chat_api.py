@@ -8,6 +8,8 @@ import re
 import httpx
 import pytest
 
+from app.chat.models import Message
+from app.chat.store import BeginTurnResult, ConversationStore, InMemoryConversationStore
 from app.main import create_app
 from tests.conftest import (
     AUTH_HEADERS,
@@ -314,3 +316,142 @@ async def test_chat_logs_correlate_request_id_without_leaking_conversation_conte
     assert "elapsed_ms=" in logs
     assert secret_title not in logs
     assert secret_message not in logs
+
+
+class FaultInjectingStore:
+    """支持按阶段注入瞬时存储异常的装饰器存储，用于验证异常恢复与已完成状态保护。"""
+
+    def __init__(self, inner: ConversationStore | None = None) -> None:
+        """包装底层内存存储并初始化各故障开关。"""
+        self._inner = inner or InMemoryConversationStore()
+        self.fail_next_list_messages = False
+        self.fail_next_complete_before_commit = False
+        self.fail_next_complete_after_commit = False
+
+    def create_conversation(self, title: str | None = None):
+        """委托创建会话。"""
+        return self._inner.create_conversation(title)
+
+    def list_conversations(self):
+        """委托查询会话列表。"""
+        return self._inner.list_conversations()
+
+    def get_conversation(self, conversation_id: str):
+        """委托查询单个会话。"""
+        return self._inner.get_conversation(conversation_id)
+
+    def list_messages(self, conversation_id: str) -> list[Message]:
+        """按开关在读取历史时模拟瞬时数据库读取故障。"""
+        if self.fail_next_list_messages:
+            self.fail_next_list_messages = False
+            raise RuntimeError("transient sqlite read error DB_READ_SECRET")
+        return self._inner.list_messages(conversation_id)
+
+    def begin_turn(
+        self,
+        conversation_id: str,
+        client_message_id: str,
+        request_id: str,
+        user_text: str,
+    ) -> BeginTurnResult:
+        """委托登记轮次。"""
+        return self._inner.begin_turn(conversation_id, client_message_id, request_id, user_text)
+
+    def complete_turn(self, turn_id: str, reply_text: str) -> tuple[Message, Message]:
+        """按开关模拟提交前写入失败，或已成功提交 completed 后在返回阶段抛错。"""
+        if self.fail_next_complete_before_commit:
+            self.fail_next_complete_before_commit = False
+            raise RuntimeError("transient sqlite write error DB_WRITE_SECRET")
+        saved = self._inner.complete_turn(turn_id, reply_text)
+        if self.fail_next_complete_after_commit:
+            self.fail_next_complete_after_commit = False
+            raise RuntimeError("post-commit result assembly error POST_COMMIT_SECRET")
+        return saved
+
+    def fail_turn(self, turn_id: str, status, error_code: str) -> bool:
+        """委托条件更新轮次失败状态。"""
+        return self._inner.fail_turn(turn_id, status, error_code)
+
+    def get_turn_messages(self, turn_id: str) -> tuple[Message, Message]:
+        """委托读取已完成轮次的消息对。"""
+        return self._inner.get_turn_messages(turn_id)
+
+
+async def test_storage_fault_before_commit_releases_running_state(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """故障注入测试 1：轮次登记为 running 后，读取历史或提交前落盘抛错不会导致会话永久忙碌。"""
+    fault_store = FaultInjectingStore()
+    app = create_app(settings=make_settings(), store=fault_store)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        conv_id = (await create_conversation(client))["conversation_id"]
+
+        # 场景 A：begin_turn 成功后，list_messages 抛出存储异常
+        fault_store.fail_next_list_messages = True
+        read_err_resp = await send_message(client, conv_id, "m_read_fail", "测试读取异常")
+        assert_api_error(read_err_resp, 500, "INTERNAL_ERROR")
+        assert "DB_READ_SECRET" not in read_err_resp.text
+
+        # 场景 B：会话未被锁死，随后在 complete_turn 提交前抛出写入异常
+        fault_store.fail_next_complete_before_commit = True
+        write_err_resp = await send_message(client, conv_id, "m_write_fail", "测试写入异常")
+        assert_api_error(write_err_resp, 500, "INTERNAL_ERROR")
+        assert "DB_WRITE_SECRET" not in write_err_resp.text
+
+        # 故障消除后：既可重试刚才失败的 m_write_fail，也可继续发送全新消息 m_next
+        retry_resp = await send_message(client, conv_id, "m_write_fail", "测试写入异常")
+        assert retry_resp.status_code == 200
+        assert retry_resp.json()["replayed"] is False
+
+        next_resp = await send_message(client, conv_id, "m_next", "后续新轮次")
+        assert next_resp.status_code == 200
+
+    logs = capsys.readouterr().out
+    assert "DB_READ_SECRET" not in logs
+    assert "DB_WRITE_SECRET" not in logs
+
+
+async def test_storage_fault_after_commit_preserves_completed_turn_without_duplicate(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """故障注入测试 2：complete_turn 已成功提交后返回阶段报错，绝不将已完成状态覆盖回 failed。"""
+    fault_store = FaultInjectingStore()
+    responder = GatedResponder()
+    responder.release.set()
+    app = create_app(settings=make_settings(), store=fault_store, responder=responder)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        conv_id = (await create_conversation(client))["conversation_id"]
+
+        # 保存已成功入库，但返回结果前抛出异常
+        fault_store.fail_next_complete_after_commit = True
+        first_resp = await send_message(client, conv_id, "m_post_err", "已落盘的消息")
+        assert_api_error(first_resp, 500, "INTERNAL_ERROR")
+        assert "POST_COMMIT_SECRET" not in first_resp.text
+        assert responder.calls == 1
+
+        # 客户端按同一 client_message_id 重试时，应命中幂等重放，不重复执行、不重复写入历史
+        replay_resp = await send_message(client, conv_id, "m_post_err", "已落盘的消息")
+        assert replay_resp.status_code == 200
+        assert replay_resp.json()["replayed"] is True
+        assert responder.calls == 1
+
+        history = (
+            await client.get(f"/api/conversations/{conv_id}/messages", headers=AUTH_HEADERS)
+        ).json()["items"]
+        assert len(history) == 2
+
+        # 同一会话继续发起下一轮也完全正常
+        second_resp = await send_message(client, conv_id, "m_after", "第二轮正常对话")
+        assert second_resp.status_code == 200
+        assert responder.calls == 2
+
+    logs = capsys.readouterr().out
+    assert "POST_COMMIT_SECRET" not in logs
+    assert "跳过轮次失败状态更新，当前已非运行态" in logs

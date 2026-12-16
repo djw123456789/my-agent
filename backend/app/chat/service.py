@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from app.agent.responder import Responder
@@ -39,7 +40,13 @@ class TurnResult:
 class ChatService:
     """对话核心业务服务。
 
-    调用外部 ``Responder`` 期间不持有存储锁或数据库事务，保证单会话串行互斥的同时跨会话可并发执行。
+    事务边界设计（兼容内存锁与后续 SQLite 持久化）：
+    1. ``store.begin_turn`` 作为独立短事务完成幂等校验并将轮次置为 ``running``；
+    2. ``responder.reply`` 外部调用期间不持有任何存储锁或数据库事务，跨会话可并发执行；
+    3. ``store.complete_turn`` 作为独立原子短事务一次性写入双端消息并将轮次置为 ``completed``；
+    4. 自 ``begin_turn`` 登记成功后，后续任意环节（含 ``list_messages``、``responder.reply``、
+       ``complete_turn``）抛错均统一触发 ``_safe_fail_turn``。由于 ``store.fail_turn`` 仅在轮次仍为
+       ``running`` 时条件更新，提交前失败可释放会话互斥，提交后返回异常不覆盖 ``completed``。
     """
 
     def __init__(
@@ -108,54 +115,36 @@ class ChatService:
                 replayed=True,
             )
 
-        history = self._store.list_messages(conversation_id)
-        started_at = time.perf_counter()
         try:
-            reply_text = await asyncio.wait_for(
-                self._responder.reply(history, text),
-                timeout=self._reply_timeout_seconds,
+            history = self._store.list_messages(conversation_id)
+            reply_text, elapsed_ms = await self._generate_reply(
+                turn_id=turn.id,
+                conversation_id=conversation_id,
+                history=history,
+                text=text,
             )
-        except TimeoutError:
-            elapsed_ms = (time.perf_counter() - started_at) * 1000
-            logger.warning(
-                "生成回复超时 turn_id=%s conversation_id=%s timeout_s=%.2f elapsed_ms=%.2f",
-                turn.id,
-                conversation_id,
-                self._reply_timeout_seconds,
-                elapsed_ms,
-            )
-            self._store.fail_turn(turn.id, TurnStatus.FAILED, ReplyTimeoutError.code)
-            raise ReplyTimeoutError() from None
+            user_msg, reply_msg = self._store.complete_turn(turn.id, reply_text)
         except asyncio.CancelledError:
             logger.warning(
-                "生成回复协程被取消，标记为中断 turn_id=%s conversation_id=%s",
+                "轮次执行期间协程被取消，尝试释放运行态 turn_id=%s conversation_id=%s",
                 turn.id,
                 conversation_id,
             )
-            self._store.fail_turn(turn.id, TurnStatus.INTERRUPTED, "CANCELLED")
+            self._safe_fail_turn(turn.id, TurnStatus.INTERRUPTED, "CANCELLED")
             raise
         except AppError as exc:
-            logger.warning(
-                "生成回复抛出业务异常 turn_id=%s conversation_id=%s code=%s",
-                turn.id,
-                conversation_id,
-                exc.code,
-            )
-            self._store.fail_turn(turn.id, TurnStatus.FAILED, exc.code)
+            self._safe_fail_turn(turn.id, TurnStatus.FAILED, exc.code)
             raise
         except Exception as exc:
-            # 仅记录异常类名与标识，避免第三方供应商 SDK 异常文本中夹带密钥或对话内容写入日志
             logger.error(
-                "生成回复出现未预期异常 turn_id=%s conversation_id=%s exc_type=%s",
+                "轮次执行期间发生存储或内部异常 turn_id=%s conversation_id=%s exc_type=%s",
                 turn.id,
                 conversation_id,
                 type(exc).__name__,
             )
-            self._store.fail_turn(turn.id, TurnStatus.FAILED, ReplyFailedError.code)
-            raise ReplyFailedError() from None
+            self._safe_fail_turn(turn.id, TurnStatus.FAILED, AppError.code)
+            raise AppError() from None
 
-        elapsed_ms = (time.perf_counter() - started_at) * 1000
-        user_msg, reply_msg = self._store.complete_turn(turn.id, reply_text)
         turn.status = TurnStatus.COMPLETED
         logger.info(
             "消息处理完成 turn_id=%s conversation_id=%s reply_chars=%d elapsed_ms=%.2f",
@@ -170,6 +159,65 @@ class ChatService:
             reply_message=reply_msg,
             replayed=False,
         )
+
+    async def _generate_reply(
+        self,
+        turn_id: str,
+        conversation_id: str,
+        history: Sequence[Message],
+        text: str,
+    ) -> tuple[str, float]:
+        """调用回复生成器并统计耗时，将超时与下游故障统一转换为可辨识的业务异常。"""
+        started_at = time.perf_counter()
+        try:
+            reply_text = await asyncio.wait_for(
+                self._responder.reply(history, text),
+                timeout=self._reply_timeout_seconds,
+            )
+        except TimeoutError:
+            elapsed_ms = (time.perf_counter() - started_at) * 1000
+            logger.warning(
+                "生成回复超时 turn_id=%s conversation_id=%s timeout_s=%.2f elapsed_ms=%.2f",
+                turn_id,
+                conversation_id,
+                self._reply_timeout_seconds,
+                elapsed_ms,
+            )
+            raise ReplyTimeoutError() from None
+        except asyncio.CancelledError:
+            raise
+        except AppError as exc:
+            logger.warning(
+                "生成回复抛出业务异常 turn_id=%s conversation_id=%s code=%s",
+                turn_id,
+                conversation_id,
+                exc.code,
+            )
+            raise
+        except Exception as exc:
+            # 仅记录异常类名与标识，避免第三方供应商 SDK 异常文本中夹带密钥或对话内容写入日志
+            logger.error(
+                "生成回复出现未预期异常 turn_id=%s conversation_id=%s exc_type=%s",
+                turn_id,
+                conversation_id,
+                type(exc).__name__,
+            )
+            raise ReplyFailedError() from None
+
+        elapsed_ms = (time.perf_counter() - started_at) * 1000
+        return reply_text, elapsed_ms
+
+    def _safe_fail_turn(self, turn_id: str, status: TurnStatus, error_code: str) -> None:
+        """尽力条件释放运行中的轮次；若存储层自身再次报错则记录日志而不掩盖原异常。"""
+        try:
+            self._store.fail_turn(turn_id, status, error_code)
+        except Exception as exc:
+            logger.error(
+                "条件释放运行中轮次失败 turn_id=%s target_status=%s exc_type=%s",
+                turn_id,
+                status,
+                type(exc).__name__,
+            )
 
     def _validate_text(self, text: str) -> None:
         """校验用户输入非空白且未超过服务端字符数上限。"""
