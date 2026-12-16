@@ -9,6 +9,7 @@ import secrets
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from app.chat.service import ChatService
 from app.config import Settings
 from app.errors import UnauthorizedError
 
@@ -25,6 +26,16 @@ bearer_scheme = HTTPBearer(
 def get_settings_dep(request: Request) -> Settings:
     """从应用状态中获取当前生效的服务端配置。"""
     return request.app.state.settings
+
+
+def get_chat_service(request: Request) -> ChatService:
+    """从应用状态中获取对话核心业务服务。"""
+    return request.app.state.chat_service
+
+
+def get_request_id(request: Request) -> str:
+    """读取请求上下文中间件为当前 HTTP 请求生成的唯一请求 ID。"""
+    return request.state.request_id
 
 
 def _constant_time_token_equals(provided: str, expected: str) -> bool:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 
 import httpx
@@ -49,25 +50,27 @@ def assert_unified_error(
 
 
 @pytest.mark.parametrize(
-    ("error_cls", "expected_status", "expected_code", "expected_log_level"),
+    ("error_cls", "expected_status", "expected_code", "expected_level_no", "expected_level_name"),
     [
-        (UnauthorizedError, 401, "UNAUTHORIZED", "INFO"),
-        (ConversationNotFoundError, 404, "CONVERSATION_NOT_FOUND", "INFO"),
-        (InputInvalidError, 422, "INPUT_INVALID", "INFO"),
-        (TurnInProgressError, 409, "TURN_IN_PROGRESS", "INFO"),
-        (ConversationBusyError, 409, "CONVERSATION_BUSY", "INFO"),
-        (ReplyFailedError, 502, "REPLY_FAILED", "WARN"),
-        (ReplyTimeoutError, 504, "REPLY_TIMEOUT", "WARN"),
+        (UnauthorizedError, 401, "UNAUTHORIZED", logging.INFO, "INFO"),
+        (ConversationNotFoundError, 404, "CONVERSATION_NOT_FOUND", logging.INFO, "INFO"),
+        (InputInvalidError, 422, "INPUT_INVALID", logging.INFO, "INFO"),
+        (TurnInProgressError, 409, "TURN_IN_PROGRESS", logging.INFO, "INFO"),
+        (ConversationBusyError, 409, "CONVERSATION_BUSY", logging.INFO, "INFO"),
+        (ReplyFailedError, 502, "REPLY_FAILED", logging.WARNING, "WARNING"),
+        (ReplyTimeoutError, 504, "REPLY_TIMEOUT", logging.WARNING, "WARNING"),
     ],
 )
 async def test_app_error_subclasses_return_unified_json_and_log_by_severity(
     error_cls: type[AppError],
     expected_status: int,
     expected_code: str,
-    expected_log_level: str,
+    expected_level_no: int,
+    expected_level_name: str,
+    caplog: pytest.LogCaptureFixture,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """验证各标准业务异常均转换为对应状态码与错误码，并按 4xx/5xx 分级输出追踪日志。"""
+    """验证各标准业务异常转换为对应状态码与错误码，且该条业务异常日志本身精确匹配预期级别。"""
     app = create_app(settings=make_settings())
 
     @app.get("/raise-default")
@@ -84,10 +87,24 @@ async def test_app_error_subclasses_return_unified_json_and_log_by_severity(
     error = assert_unified_error(response, expected_status, expected_code)
     assert error["message"] == error_cls.default_message
 
-    output = capsys.readouterr().out
-    assert f"[{error['request_id']}] app.api.errors: 业务异常" in output
-    assert f"code={expected_code}" in output
-    assert expected_log_level in output
+    # 1. 精确锁定 app.api.errors 输出的那一条 LogRecord，杜绝被其他 INFO 日志干扰造成假通过
+    matched_records = [
+        rec
+        for rec in caplog.records
+        if rec.name == "app.api.errors"
+        and getattr(rec, "request_id", None) == error["request_id"]
+        and f"code={expected_code}" in rec.getMessage()
+    ]
+    assert len(matched_records) == 1
+    assert matched_records[0].levelno == expected_level_no
+
+    # 2. 同时精确断言标准输出中该行本身的格式化前缀级别，而非全文模糊包含
+    output_lines = capsys.readouterr().out.splitlines()
+    expected_fragment = (
+        f"{expected_level_name:<5} [{error['request_id']}] app.api.errors: "
+        f"业务异常 method=GET path=/raise-default status={expected_status} code={expected_code}"
+    )
+    assert any(expected_fragment in line for line in output_lines)
 
 
 async def test_app_error_allows_custom_message() -> None:

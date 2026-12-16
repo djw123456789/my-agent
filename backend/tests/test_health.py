@@ -54,16 +54,15 @@ async def test_server_generates_unique_request_id_ignoring_client_header() -> No
 async def test_logs_carry_matching_request_id(caplog: pytest.LogCaptureFixture) -> None:
     """验证单次请求期间产生的日志均自动注入与响应头一致的 request_id。
 
-    测试不做任何额外配置，完全依赖应用自身的日志初始化，避免掩盖生产配置缺陷。
+    不调用 ``caplog.at_level`` 覆盖根日志器级别，直接依赖 ``create_app`` 的生产日志级别初始化。
     """
     app = create_app(settings=make_settings(log_level="DEBUG"))
 
-    with caplog.at_level(logging.DEBUG):
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
-            base_url="http://test",
-        ) as client:
-            response = await client.get("/health")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        response = await client.get("/health")
 
     request_id = response.headers["X-Request-ID"]
     matched_records = [
@@ -179,3 +178,32 @@ async def test_logging_compatible_with_explicit_request_id_in_extra(
     assert "[boot_001] startup.probe: 请求外显式标识" in output
     assert "[ext_req_001] third_party.client: 第三方显式请求标识" in output
     assert f"[{req_id}] third_party.client: 第三方普通扩展字段" in output
+
+
+async def test_configured_log_level_actually_filters_emitted_logs(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """验证配置的日志级别真正控制根日志器过滤行为，而非仅修改配置字段值。"""
+    # 1. INFO 级别：输出 INFO 请求日志，但过滤掉路由内的 DEBUG 日志
+    info_app = create_app(settings=make_settings(log_level="INFO"))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=info_app),
+        base_url="http://test",
+    ) as client:
+        await client.get("/health")
+    info_out = capsys.readouterr().out
+    assert "请求开始 GET /health" in info_out
+    assert "健康检查通过" not in info_out
+
+    # 2. WARNING 级别：连 INFO 级别的请求起止日志也一并过滤，仅保留 WARNING 及以上日志
+    warn_app = create_app(settings=make_settings(log_level="WARNING"))
+    logging.getLogger("app.probe").warning("告警级别可见探测")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=warn_app),
+        base_url="http://test",
+    ) as client:
+        await client.get("/health")
+    warn_out = capsys.readouterr().out
+    assert "请求开始 GET /health" not in warn_out
+    assert "健康检查通过" not in warn_out
+    assert "WARNING" in warn_out and "告警级别可见探测" in warn_out
