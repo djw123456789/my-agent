@@ -2,7 +2,7 @@
 
 技术架构、交付目标与工程规范见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
-当前阶段：**M0（仓库基线、后端最小骨架与 PR/CI 质量门禁）**。
+当前阶段：**M1 进行中（已完成统一异常处理与个人访问令牌鉴权基座）**。
 
 ## 目录结构
 
@@ -35,6 +35,7 @@ scripts/check.sh    本地与 CI 共用的一键基础质量检查脚本
 ```bash
 cd backend
 cp .env.example .env
+# 编辑 backend/.env，将 MY_AGENT_ACCESS_TOKEN 替换为至少 16 位的随机令牌（例如 openssl rand -hex 24）
 uv sync --locked
 uv run uvicorn app.main:create_app --factory --reload --port 8000
 ```

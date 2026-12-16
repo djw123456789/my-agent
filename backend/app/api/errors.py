@@ -136,7 +136,7 @@ async def handle_app_error(request: Request, exc: Exception) -> JSONResponse:
     )
     # 500 内部错误始终隐藏底层异常细节，仅返回固定安全提示
     safe_message = INTERNAL_ERROR_MESSAGE if exc.status_code == 500 else exc.message
-    return error_response(exc.status_code, exc.code, safe_message)
+    return error_response(exc.status_code, exc.code, safe_message, extra_headers=exc.headers)
 
 
 async def handle_validation_error(request: Request, exc: Exception) -> JSONResponse:

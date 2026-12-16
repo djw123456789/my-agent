@@ -16,7 +16,7 @@ from fastapi import FastAPI
 from app import __version__
 from app.api.errors import register_error_handlers
 from app.api.middleware import request_context_middleware
-from app.api.routes import health_router
+from app.api.routes import api_router, health_router
 from app.config import Settings, get_settings
 from app.logging_config import setup_logging
 
@@ -56,6 +56,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.middleware("http")(request_context_middleware)
     register_error_handlers(app)
     app.include_router(health_router)
+    app.include_router(api_router)
 
     logger.info("应用实例组装完成 version=%s", __version__)
     return app
