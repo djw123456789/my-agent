@@ -9,7 +9,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
@@ -36,6 +36,12 @@ class Settings(BaseSettings):
     # 个人访问令牌（必填），使用 SecretStr 防止在 repr 或校验错误中暴露明文
     access_token: SecretStr
     log_level: LogLevel = "INFO"
+    # 单条用户消息最大允许字符数
+    max_input_chars: int = Field(default=4000, gt=0, le=100_000)
+    # 单轮回复生成超时时间（秒），超时返回 504 REPLY_TIMEOUT
+    reply_timeout_seconds: float = Field(default=30.0, gt=0.0, le=600.0)
+    # M1 固定回复模拟延迟（秒），用于本地联调等待态与超时提示
+    fixed_reply_delay_seconds: float = Field(default=0.0, ge=0.0, le=600.0)
 
     @field_validator("access_token", mode="after")
     @classmethod

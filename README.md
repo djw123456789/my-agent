@@ -2,7 +2,7 @@
 
 技术架构、交付目标与工程规范见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
-当前阶段：**M1 进行中（已完成统一异常处理与个人访问令牌鉴权基座）**。
+当前阶段：**M1 进行中（已完成服务端会话管理与固定回复 API，待接入终端与网页客户端）**。
 
 ## 目录结构
 
@@ -40,10 +40,21 @@ uv sync --locked
 uv run uvicorn app.main:create_app --factory --reload --port 8000
 ```
 
-验证健康检查接口与请求 ID 响应头：
+验证健康检查、鉴权与固定回复对话接口：
 
 ```bash
+# 1. 健康检查（免令牌）
 curl -i http://127.0.0.1:8000/health
+
+# 2. 创建会话（需携带与 backend/.env 一致的 Bearer 令牌）
+curl -s -X POST http://127.0.0.1:8000/api/conversations \
+  -H "Authorization: Bearer <你的个人访问令牌>"
+
+# 3. 发送消息获取固定回复
+curl -s -X POST http://127.0.0.1:8000/api/conversations/<conversation_id>/messages \
+  -H "Authorization: Bearer <你的个人访问令牌>" \
+  -H "Content-Type: application/json" \
+  -d '{"client_message_id": "demo_1", "text": "你好"}'
 ```
 
 每个响应均携带服务端生成的 `X-Request-ID`（如 `req_a1b2c3d4e5f60718`），服务端控制台日志自动以 `[req_xxx]` 串联单次请求全过程。
