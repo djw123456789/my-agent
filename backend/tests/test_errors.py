@@ -6,7 +6,7 @@ import re
 
 import httpx
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.schemas import ErrorBody, ErrorResponse
@@ -186,3 +186,135 @@ async def test_validation_error_redacts_raw_user_input_in_response_and_logs(
         assert sensitive not in field_resp.text
         assert sensitive not in json_resp.text
         assert sensitive not in combined_logs
+
+
+class CustomValidatedPayload(BaseModel):
+    """包含自定义字段校验器、模型校验器与禁止额外字段的测试请求体。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    token: str
+    note: str = "ok"
+
+    @field_validator("token")
+    @classmethod
+    def check_token_prefix(cls, value: str) -> str:
+        """故意在自定义异常文本中拼入输入值，模拟开发者或第三方校验器未脱敏写法。"""
+        if not value.startswith("valid_"):
+            raise ValueError(f"非法令牌内容: {value}")
+        return value
+
+    @model_validator(mode="after")
+    def check_note_content(self) -> CustomValidatedPayload:
+        """故意在模型级校验异常中拼入字段值，验证响应与日志均能彻底脱敏。"""
+        if self.note != "ok":
+            raise ValueError(f"备注校验未通过: {self.note}")
+        return self
+
+
+async def test_custom_validators_and_extra_keys_do_not_leak_sensitive_input(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """验证自定义校验器抛出的异常消息与未知额外字段键名均不会泄露到响应或日志。"""
+    app = create_app(settings=make_settings())
+
+    @app.post("/custom-validate")
+    async def custom_validate(payload: CustomValidatedPayload) -> dict[str, str]:
+        """用于验证自定义参数校验脱敏的测试路由。"""
+        return {"token": payload.token}
+
+    field_secret = "CUSTOM_FIELD_SECRET_777"
+    model_secret = "CUSTOM_MODEL_SECRET_888"
+    extra_key_secret = "EXTRA_KEY_SECRET_999"
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        resp_field = await client.post(
+            "/custom-validate",
+            json={"token": field_secret, "note": "ok"},
+        )
+        resp_model = await client.post(
+            "/custom-validate",
+            json={"token": "valid_token", "note": model_secret},
+        )
+        resp_extra = await client.post(
+            "/custom-validate",
+            json={"token": "valid_token", "note": "ok", extra_key_secret: "1"},
+        )
+
+    err_field = assert_unified_error(resp_field, 422, "VALIDATION_ERROR")
+    assert "body.token" in err_field["message"]
+    assert_unified_error(resp_model, 422, "VALIDATION_ERROR")
+    assert_unified_error(resp_extra, 422, "VALIDATION_ERROR")
+
+    logs = capsys.readouterr().out
+    for secret in (field_secret, model_secret, extra_key_secret):
+        assert secret not in resp_field.text
+        assert secret not in resp_model.text
+        assert secret not in resp_extra.text
+        assert secret not in logs
+
+
+async def test_http_5xx_exceptions_hide_internal_error_details(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """验证 HTTP 500 及其他 5xx 异常彻底隐藏内部敏感 detail，统一向客户端返回安全提示。"""
+    app = create_app(settings=make_settings())
+
+    db_secret = "sqlite:///var/secret/DB_PASSWORD_123.db"
+    upstream_secret = "upstream_key=SK_LIVE_SECRET_456"
+    internal_app_secret = "raw_internal_trace_SECRET_789"
+
+    @app.get("/http-500")
+    async def http_500() -> dict[str, str]:
+        """模拟框架或依赖抛出的带内部详情的 HTTP 500 异常。"""
+        raise StarletteHTTPException(status_code=500, detail=f"Database error: {db_secret}")
+
+    @app.get("/http-503")
+    async def http_503() -> dict[str, str]:
+        """模拟带敏感上游信息的 HTTP 503 异常。"""
+        raise StarletteHTTPException(
+            status_code=503,
+            detail=f"Service unavailable ({upstream_secret})",
+            headers={"Retry-After": "30"},
+        )
+
+    @app.get("/app-500")
+    async def app_500() -> dict[str, str]:
+        """模拟直接抛出基类 AppError(status_code=500) 且附带内部错误文本的场景。"""
+        raise AppError(f"Unexpected state: {internal_app_secret}")
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        resp_500 = await client.get("/http-500")
+        resp_503 = await client.get("/http-503")
+        resp_app_500 = await client.get("/app-500")
+
+    err_500 = assert_unified_error(resp_500, 500, "HTTP_500")
+    assert err_500["message"] == "服务内部错误"
+
+    err_503 = assert_unified_error(resp_503, 503, "HTTP_503")
+    assert err_503["message"] == "服务内部错误"
+    assert resp_503.headers.get("Retry-After") == "30"
+
+    err_app_500 = assert_unified_error(resp_app_500, 500, "INTERNAL_ERROR")
+    assert err_app_500["message"] == "服务内部错误"
+
+    logs = capsys.readouterr().out
+    secrets_to_check = (
+        db_secret,
+        upstream_secret,
+        internal_app_secret,
+        "DB_PASSWORD_123",
+        "SK_LIVE_SECRET_456",
+        "SECRET_789",
+    )
+    for secret in secrets_to_check:
+        assert secret not in resp_500.text
+        assert secret not in resp_503.text
+        assert secret not in resp_app_500.text
+        assert secret not in logs

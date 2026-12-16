@@ -153,3 +153,33 @@ def test_settings_validates_and_normalizes_log_level() -> None:
 
     with pytest.raises(ValidationError):
         make_settings(log_level="INVALID_LEVEL")
+
+
+async def test_logging_compatible_with_explicit_request_id_in_extra(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """验证业务或第三方库通过 extra 显式传入 request_id 等字段时不会触发字段覆盖冲突。"""
+    app = create_app(settings=make_settings(log_level="INFO"))
+
+    @app.get("/extra-log")
+    async def extra_log() -> dict[str, str]:
+        """在请求上下文中测试显式传入 extra={'request_id': ...} 与其他自定义字段。"""
+        ext_logger = logging.getLogger("third_party.client")
+        ext_logger.info("第三方显式请求标识", extra={"request_id": "ext_req_001", "vendor": "demo"})
+        ext_logger.info("第三方普通扩展字段", extra={"vendor": "demo"})
+        return {"ok": "true"}
+
+    logging.getLogger("startup.probe").info("请求外显式标识", extra={"request_id": "boot_001"})
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        response = await client.get("/extra-log")
+
+    assert response.status_code == 200
+    req_id = response.headers["X-Request-ID"]
+    output = capsys.readouterr().out
+    assert "[boot_001] startup.probe: 请求外显式标识" in output
+    assert "[ext_req_001] third_party.client: 第三方显式请求标识" in output
+    assert f"[{req_id}] third_party.client: 第三方普通扩展字段" in output
