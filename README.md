@@ -9,7 +9,7 @@
 ```text
 backend/            FastAPI 服务端（配置加载、鉴权、会话管理与固定回复接口）
 cli/                Python 终端客户端（单次子命令、交互式连续对话与失败 /retry 重试）
-frontend/           React + TypeScript + Vite 网页端（当前提供健康检查页面）
+frontend/           React + TypeScript + Vite 网页端（健康检查、令牌认证与会话列表）
 docs/               技术架构与工程交付规范
 gitlog/             AI 执行 Git 命令的审计日志（按北京时间每日一文件）
 scripts/check.sh    本地与 CI 共用的一键基础质量检查脚本
@@ -93,7 +93,12 @@ npm ci
 npm run dev
 ```
 
-打开终端提示的本地地址（默认 `http://localhost:5173`）。开发服务器将 `/health` 代理到后端，页面展示服务状态与版本；连接失败时会显示错误提示与“重试”按钮。
+打开终端提示的本地地址（默认 `http://localhost:5173`）。开发服务器将 `/health` 与 `/api` 代理到后端，页面行为如下：
+
+- 自动检查服务健康状态，展示状态与版本；连接失败时显示错误提示与“重试”按钮。
+- 健康检查通过后输入与后端 `MY_AGENT_ACCESS_TOKEN` 一致的个人访问令牌（密码框输入）；令牌仅保存在当前页面内存，不会写入浏览器存储或 Cookie，刷新页面后需重新输入。
+- 令牌校验通过后展示按最近活动排序的会话列表：支持“新建会话”（默认标题）、“刷新”、选中查看占位信息与“退出令牌”。
+- 接口失败时展示统一错误码、错误信息与请求 ID（`UNAUTHORIZED` 表示令牌无效）；工作区请求返回 401 时会清除内存令牌并退回令牌输入页。
 
 前端单独检查命令：`npm run lint`、`npm run typecheck`、`npm run test`、`npm run build`（已在 `./scripts/check.sh` 中统一执行）。
 
