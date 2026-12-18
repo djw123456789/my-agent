@@ -2,12 +2,13 @@
 
 技术架构、交付目标与工程规范见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
-当前阶段：**M1 进行中（已完成服务端会话管理与固定回复 API，待接入终端与网页客户端）**。
+接手项目前请先读 [开发进度与 AI 交接](docs/PROJECT.md)。任何参与项目的 AI 都必须按该文档维护当前进度、验证结果和下一步任务。
 
 ## 目录结构
 
 ```text
-backend/            FastAPI 服务端（配置加载、全链路请求 ID 日志、/health 健康检查）
+backend/            FastAPI 服务端（配置加载、鉴权、会话管理与固定回复接口）
+cli/                Python 终端客户端（单次子命令、交互式连续对话与失败 /retry 重试）
 docs/               技术架构与工程交付规范
 gitlog/             AI 执行 Git 命令的审计日志（按北京时间每日一文件）
 scripts/check.sh    本地与 CI 共用的一键基础质量检查脚本
@@ -28,7 +29,7 @@ scripts/check.sh    本地与 CI 共用的一键基础质量检查脚本
 ./scripts/check.sh
 ```
 
-该脚本会依次校验 `backend/uv.lock` 锁文件一致性、执行 `ruff check` 静态规范检查、`ruff format --check` 格式校验以及 `pytest` 单元测试。
+该脚本会依次对 `backend/` 与 `cli/` 校验 `uv.lock` 锁文件一致性、执行 `ruff check` 静态规范检查、`ruff format --check` 格式校验以及 `pytest` 单元测试。
 
 ### 2. 本地启动后端服务
 
@@ -58,6 +59,28 @@ curl -s -X POST http://127.0.0.1:8000/api/conversations/<conversation_id>/messag
 ```
 
 每个响应均携带服务端生成的 `X-Request-ID`（如 `req_a1b2c3d4e5f60718`），服务端控制台日志自动以 `[req_xxx]` 串联单次请求全过程。
+
+### 3. 使用终端客户端（`cli/`）
+
+另开一个终端窗口，使用与后端相同的个人访问令牌连接服务端：
+
+```bash
+cd cli
+uv sync --locked
+export MY_AGENT_ACCESS_TOKEN=<与后端 backend/.env 一致的令牌>
+
+# 检查服务端连通性（免令牌）
+uv run my-agent health
+
+# 单次命令模式：创建会话 -> 发送消息 -> 查看历史 -> 列出会话
+CONV_ID=$(uv run my-agent new --title "终端联调")
+uv run my-agent send "$CONV_ID" "你好"
+uv run my-agent history "$CONV_ID"
+uv run my-agent list
+
+# 交互式连续对话模式（支持 /new、/list、/switch <id>、/history、失败后 /retry、/quit）
+uv run my-agent chat
+```
 
 ## 分支、提交与 PR 流程
 

@@ -23,32 +23,34 @@ require_command() {
   fi
 }
 
-# 执行后端依赖锁校验、静态规范检查、格式校验与单元测试。
-run_backend_checks() {
-  local backend_dir="${REPO_ROOT}/backend"
-  log_info "开始后端质量检查 dir=${backend_dir}"
+# 对单个由 uv 管理的 Python 子工程执行锁文件校验、Ruff 规范、格式校验与 Pytest 单测。
+run_uv_project_checks() {
+  local label="$1"
+  local project_dir="$2"
+  log_info "开始 ${label} 质量检查 dir=${project_dir}"
 
   require_command uv
 
-  log_info "步骤 1/4：校验 uv.lock 锁文件并同步虚拟环境"
-  uv --directory "${backend_dir}" sync --locked
+  log_info "[${label}] 步骤 1/4：校验 uv.lock 锁文件并同步虚拟环境"
+  uv --directory "${project_dir}" sync --locked
 
-  log_info "步骤 2/4：执行 Ruff 静态代码规范检查"
-  uv --directory "${backend_dir}" run --locked ruff check .
+  log_info "[${label}] 步骤 2/4：执行 Ruff 静态代码规范检查"
+  uv --directory "${project_dir}" run --locked ruff check .
 
-  log_info "步骤 3/4：执行 Ruff 代码格式一致性检查"
-  uv --directory "${backend_dir}" run --locked ruff format --check .
+  log_info "[${label}] 步骤 3/4：执行 Ruff 代码格式一致性检查"
+  uv --directory "${project_dir}" run --locked ruff format --check .
 
-  log_info "步骤 4/4：执行 Pytest 单元测试"
-  uv --directory "${backend_dir}" run --locked pytest -v
+  log_info "[${label}] 步骤 4/4：执行 Pytest 单元测试"
+  uv --directory "${project_dir}" run --locked pytest -v
 
-  log_info "后端质量检查通过"
+  log_info "${label} 质量检查通过"
 }
 
 # 主入口：按模块依次运行当前仓库的全部基础质量门禁。
 main() {
   log_info "启动仓库基础检查 repo_root=${REPO_ROOT}"
-  run_backend_checks
+  run_uv_project_checks "backend" "${REPO_ROOT}/backend"
+  run_uv_project_checks "cli" "${REPO_ROOT}/cli"
   log_info "全部基础检查通过"
 }
 
