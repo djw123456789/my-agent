@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { BrandLogo } from './BrandLogo'
 
 interface TokenGateProps {
   submitting: boolean
@@ -18,9 +19,7 @@ export function TokenGate({ submitting, error, onSubmit }: TokenGateProps) {
     <main className="gate-page">
       <section className="gate-card" aria-labelledby="token-title">
         <div className="brand brand--gate">
-          <span className="brand-logo" aria-hidden="true">
-            M
-          </span>
+          <BrandLogo />
           <span>My Agent</span>
         </div>
         <h1 id="token-title" className="gate-title">

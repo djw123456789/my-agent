@@ -1,4 +1,5 @@
 import type { Conversation } from '../api/conversations'
+import { BrandLogo } from './BrandLogo'
 import { groupConversationsByDate } from './conversationGroups'
 
 export type HealthStatus = 'loading' | 'success' | 'error'
@@ -40,9 +41,7 @@ export function ConversationSidebar({
     <aside className="sidebar" aria-label="会话栏">
       <div className="sidebar-top">
         <div className="brand">
-          <span className="brand-logo" aria-hidden="true">
-            M
-          </span>
+          <BrandLogo />
           <span>My Agent</span>
         </div>
         <button
