@@ -1,5 +1,6 @@
 import type { Conversation } from '../api/conversations'
 import type { Message } from '../api/messages'
+import { BrandLogo } from './BrandLogo'
 import { MessageComposer } from './MessageComposer'
 import { MessageList, type PendingSend } from './MessageList'
 
@@ -86,9 +87,7 @@ export function ChatPanel({
           {showEmptyState ? (
             <div className="empty-inner">
               <div className="greeting">
-                <span className="greeting-mark" aria-hidden="true">
-                  ✦
-                </span>
+                <BrandLogo variant="hero" />
                 <h2>你好，有什么我能帮你的吗？</h2>
               </div>
               <p className="chat-empty-hint">输入消息开始与 My Agent 对话</p>

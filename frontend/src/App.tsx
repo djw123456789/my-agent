@@ -3,6 +3,7 @@ import { createConversation, listConversations, type Conversation } from './api/
 import { fetchHealth, type HealthResponse } from './api/health'
 import { ApiError, formatApiError } from './api/http'
 import { listMessages, newClientMessageId, sendMessage, type Message } from './api/messages'
+import { BrandLogo } from './components/BrandLogo'
 import { ChatPanel, type HistoryStatus } from './components/ChatPanel'
 import { ConversationSidebar, type HealthStatus } from './components/ConversationSidebar'
 import type { PendingSend } from './components/MessageList'
@@ -467,9 +468,7 @@ export default function App() {
         <main className="status-page">
           <section className="status-card">
             <div className="brand brand--gate">
-              <span className="brand-logo" aria-hidden="true">
-                M
-              </span>
+              <BrandLogo />
               <span>My Agent</span>
             </div>
             <h1 className="gate-title">正在检查服务状态</h1>
@@ -485,9 +484,7 @@ export default function App() {
         <main className="status-page">
           <section className="status-card">
             <div className="brand brand--gate">
-              <span className="brand-logo" aria-hidden="true">
-                M
-              </span>
+              <BrandLogo />
               <span>My Agent</span>
             </div>
             <h1 className="gate-title">无法连接服务</h1>

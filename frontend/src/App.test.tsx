@@ -105,6 +105,10 @@ describe('网页端聊天界面', () => {
     render(<App />)
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('无法连接服务')
+    expect(document.querySelector('.status-card img.brand-logo')).toHaveAttribute(
+      'src',
+      '/my-agent-fox.png',
+    )
     await user.click(screen.getByRole('button', { name: '重试' }))
     await screen.findByLabelText('个人访问令牌')
     expect(healthCalls).toBe(2)
@@ -656,5 +660,42 @@ describe('网页端聊天界面', () => {
     expect(screen.getByLabelText('个人访问令牌')).toHaveValue('')
     expect(screen.queryByText('旧会话回复')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '开启新对话' })).not.toBeInTheDocument()
+  })
+
+  it('在状态页、令牌页、侧栏与空态展示专属品牌 Logo', async () => {
+    stubFetch((url, init) => {
+      if (url === '/health') {
+        return jsonResponse(healthOk)
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
+        return jsonResponse({ items: [] })
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+    const user = userEvent.setup()
+
+    render(<App />)
+    expect(document.querySelector('.status-card img.brand-logo')).toHaveAttribute(
+      'src',
+      '/my-agent-fox.png',
+    )
+
+    await screen.findByLabelText('个人访问令牌')
+    expect(document.querySelector('.gate-card img.brand-logo')).toHaveAttribute(
+      'src',
+      '/my-agent-fox.png',
+    )
+
+    await login(user)
+    await screen.findByText('你好，有什么我能帮你的吗？')
+
+    const sidebar = screen.getByLabelText('会话栏')
+    expect(sidebar.querySelector('img.brand-logo')).toHaveAttribute('src', '/my-agent-fox.png')
+    expect(within(sidebar).queryByText('M')).not.toBeInTheDocument()
+    expect(document.querySelector('.greeting img.brand-logo--hero')).toHaveAttribute(
+      'src',
+      '/my-agent-fox.png',
+    )
+    expect(screen.queryByText('✦')).not.toBeInTheDocument()
   })
 })
