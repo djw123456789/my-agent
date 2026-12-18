@@ -1,15 +1,15 @@
 # My Agent 开发进度与 AI 交接
 
-**最后更新 2026-12-18（北京时间） · M1.9 第二小步令牌认证与会话列表已合并（PR #9，`87aeb6b`）；下一项任务为 M1.9 发送消息与历史恢复。**
+**最后更新 2026-12-18（北京时间） · M1.9 第三小步聊天界面与发送/历史恢复已实现并通过本地检查与真实浏览器验收，待提交 PR 合并；下一项任务为合并后推进 M1.10 Playwright 端到端验收。**
 
 任何接手本项目的 AI 都必须阅读并持续维护本文件。这里集中记录当前进度和下一步，技术决策见 [架构与工程规范](ARCHITECTURE.md)，运行命令见 [README](../README.md)，AI 操作规则见 [AGENTS.md](../AGENTS.md)。
 
 ## 现在从哪里接手
 
 - **目标**　参考 nanobot 开发个人 AI 助手。用户通过终端和网页对话，助手能调用模型和工具、保存会话，最终以 Docker 镜像在 Linux 服务器上线并演练回退。用户的学习目标是亲自经历每一步工程迭代。
-- **工作现场**　位于 `main`，HEAD 为 `87aeb6b`（PR #9 已 squash 合并，基于 `1c3ecd0`）。M1.9 第二小步的 `frontend/` 与 README 已合入主干；本地验收进程已停止，未运行服务。
-- **下一项任务**　从最新 `main` 创建新分支，推进 M1.9 第三小步（发送消息与历史恢复）：先对齐消息历史、发送与幂等重试的界面与数据流，再补组件测试并连接真实后端验收。
-- **接下来的功能**　M1.9 进入发送与历史恢复小步：发送消息、幂等重试、历史列表与选区恢复，随后进入 M1.10 Playwright 端到端验收。
+- **工作现场**　位于功能分支 `feat/web-chat-messages`（基于 `main` 的 `91fff25`）。M1.9 第三小步的 `frontend/` 与 README 已完成并通过 `./scripts/check.sh` 与真实浏览器验收，尚未提交 PR；本地验收进程已停止，未运行服务。
+- **下一项任务**　提交并推送 `feat/web-chat-messages`，创建 PR、CI 通过后 squash 合并并同步文档；随后推进 M1.10 Playwright 端到端验收（新建会话、发送、刷新并核对历史）。
+- **接下来的功能**　M1.10 使用 Playwright 覆盖真实浏览器的创建、发送、失败重试、刷新恢复与历史核对。
 
 ## 路线与验收
 
@@ -24,7 +24,7 @@
 | M1.4–M1.5 | 创建、列出会话 | PR #5 已合并，覆盖会话隔离和最近活动排序 |
 | M1.6–M1.7 | 固定回复、消息历史、幂等与重试 | PR #5 已合并，会话与消息共 11 项测试通过 |
 | M1.8 | CLI 健康检查、单次命令与交互聊天 | PR #6 已合并为 `6b8806f`；`./scripts/check.sh` 全部通过（backend 46 项、cli 9 项）；真实后端联调通过 |
-| M1.9 | Web 客户端 | 第一小步健康检查页面已合并（PR #7，`1ab241f`）；第二小步令牌认证与会话列表已合并（PR #9，`87aeb6b`）：frontend 22 项测试通过，真实浏览器覆盖错误令牌 401、正确令牌空列表、新建会话排序、刷新、退出、无浏览器存储残留与后端失败重试恢复；发送与历史恢复待开发 |
+| M1.9 | Web 客户端 | 第一小步健康检查页面已合并（PR #7，`1ab241f`）；第二小步令牌认证与会话列表已合并（PR #9，`87aeb6b`）；第三小步聊天界面与发送/历史恢复已在 `feat/web-chat-messages` 实现：全屏两栏聊天布局、时间分组会话栏、消息历史、发送与幂等重试、迟到回复隔离；frontend 35 项测试通过，真实浏览器验证发送、切换、刷新恢复、失败重试与 502/健康恢复；待提交 PR 合并 |
 | M1.10 | Playwright 端到端验收 | 待开发。真实浏览器新建会话、发送、刷新并核对历史 |
 | M2 | 真实模型 | 待开发。替换固定回复实现，验证普通对话、超时和错误提示 |
 | M3 | LangGraph 工具调用 | 待开发。查询上海时间，验证实际工具调用和结果回传 |
@@ -43,7 +43,9 @@
 
 **M1.9 第二小步验收（2026-12-18）**　`./scripts/check.sh` 退出码 0：backend 46 项、cli 9 项、frontend 22 项测试通过，oxlint 0 warning、类型检查与生产构建通过。真实浏览器经 Vite 开发代理连接真实后端：错误令牌返回 `[UNAUTHORIZED] 访问令牌缺失或无效` 与请求 ID 并停留输入页；正确令牌进入空会话列表；连续新建 2 个会话置顶并选中；切换选中后刷新保持后端最近活动顺序与选中项；`localStorage`、`sessionStorage` 与 Cookie 均为空，刷新页面回到空令牌输入页；退出令牌清空工作区；停止后端时刷新列表显示 HTTP 502 提示，重启后端点击重试恢复；健康检查停止后端显示“无法连接服务”与 HTTP 502，重启后重试恢复。后端日志按请求 ID 串联且未记录令牌。验收后已停止后端与 Vite 进程并确认端口释放。未覆盖：生产构建经反向代理访问后端、远程 CI、自动化浏览器测试（M1.10）。
 
-**代码入口**　[CLI 命令](../cli/src/my_agent_cli/main.py) → [HTTP 客户端](../cli/src/my_agent_cli/client.py) → [路由](../backend/app/api/routes.py) → [对话服务](../backend/app/chat/service.py) → [会话存储](../backend/app/chat/store.py) 与 [回复生成器](../backend/app/agent/responder.py)；网页端入口为 [App](../frontend/src/App.tsx)、[健康检查请求](../frontend/src/api/health.ts)、[统一请求封装](../frontend/src/api/http.ts) 与 [会话接口](../frontend/src/api/conversations.ts)。[应用工厂](../backend/app/main.py) 负责组装依赖。
+**M1.9 第三小步验收（2026-12-18）**　`./scripts/check.sh` 退出码 0：backend 46 项、cli 9 项、frontend 35 项测试通过，oxlint 0 warning、类型检查与生产构建通过。真实浏览器经 Vite 开发代理连接真实后端：空列表输入消息回车发送时自动创建会话并收到固定回复；点击“开启新对话”创建并选中空会话，发送后会话标题与最近活动排序更新；切换会话加载各自历史；刷新页面回到令牌输入页且 `localStorage`、`sessionStorage` 与 Cookie 均为空，重新输入令牌默认恢复最近会话与历史；注入 504 超时后展示错误码与请求 ID、保留消息并禁用输入，点击“重试发送”复用同一 `client_message_id` 命中后端幂等重放且历史无重复；停止后端发送显示 HTTP 502 错误与重试入口，停止后端时侧栏健康状态变为异常并可重试恢复；退出令牌清空工作区。验收后已停止后端与 Vite 进程并确认端口释放。未覆盖：生产构建经反向代理访问后端、远程 CI、自动化浏览器测试（M1.10）。
+
+**代码入口**　[CLI 命令](../cli/src/my_agent_cli/main.py) → [HTTP 客户端](../cli/src/my_agent_cli/client.py) → [路由](../backend/app/api/routes.py) → [对话服务](../backend/app/chat/service.py) → [会话存储](../backend/app/chat/store.py) 与 [回复生成器](../backend/app/agent/responder.py)；网页端入口为 [App](../frontend/src/App.tsx)、[健康检查请求](../frontend/src/api/health.ts)、[统一请求封装](../frontend/src/api/http.ts)、[会话接口](../frontend/src/api/conversations.ts) 与 [消息接口](../frontend/src/api/messages.ts)。[应用工厂](../backend/app/main.py) 负责组装依赖。
 
 ## 审查与遗留问题
 
@@ -87,3 +89,4 @@
 | 2026-12-18 | 合并 PR #6 并实现 M1.9 健康检查页面 | PR #6 两项检查通过后 squash 合并为 `6b8806f`。新增 React + TypeScript + Vite 前端：开发代理 `/health`，展示状态与版本、失败提示和重试按钮；接入 `./scripts/check.sh` 与 CI。检查全部通过：backend 46 项、cli 9 项、frontend 8 项；真实浏览器验证成功、失败与重试恢复。提交 `171c34a`，推送并创建 PR #7，本地与远端 CI 双检查均通过，PR #7 已 squash 合并为 `1ab241f` | 从最新 main 创建分支，推进 M1.9 认证与会话列表 |
 | 2026-12-18 | 实现 M1.9 令牌认证与会话列表 | 新增 `/api` 开发代理、统一 Bearer 请求封装与会话 API 客户端；实现令牌输入页、会话列表、新建、刷新、退出与 401 退回，令牌仅存内存。`./scripts/check.sh` 全部通过（backend 46 项、cli 9 项、frontend 22 项），oxlint 0 warning、类型检查与构建通过；真实浏览器验证 401 错误与请求 ID、会话列表、新建、刷新、退出、无浏览器存储残留及后端停止/恢复重试。提交 `773d05e`，待推送创建 PR | 推送创建 PR，CI 通过后 squash 合并并同步文档 |
 | 2026-12-18 | 提交并合并 PR #9（令牌认证与会话列表） | 推送 `feat/web-auth-conversations` 并创建 PR #9，CI 两项检查（Backend Checks、PR Title）通过后 squash 合并为 `87aeb6b`；已删除远端与本地功能分支并快进 `main`。功能提交 `773d05e`、文档提交 `44c3a2a` | 从最新 main 创建分支，推进 M1.9 发送消息与历史恢复 |
+| 2026-12-18 | 实现 M1.9 聊天界面与发送/历史恢复 | 重构网页端为全屏两栏聊天界面（时间分组会话栏、消息流、输入框、侧栏健康状态）；新增消息 API 客户端、发送幂等重试、历史恢复与迟到回复隔离。`./scripts/check.sh` 全部通过（backend 46 项、cli 9 项、frontend 35 项），oxlint 0 warning、类型检查与构建通过；真实浏览器验证发送、切换、刷新恢复、504 重试幂等、后端停止 502 与健康恢复、无存储残留 | 提交推送创建 PR，CI 通过后 squash 合并并同步文档，随后推进 M1.10 |
