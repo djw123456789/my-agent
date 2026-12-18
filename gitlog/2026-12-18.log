@@ -1,0 +1,13 @@
+09:29:58 | a8f3c2d1 | 开始 | cwd=. | git status --short --branch
+09:30:03 | a8f3c2d1 | 结束 | exit=0 | 核对当前分支 feat/cli-client 与未提交文件
+09:30:03 | b7c1d4e2 | 补录 | cwd=. | git log -5 --oneline
+09:30:03 | b7c1d4e2 | 结束 | exit=0 | 补录：与上条命令同批组合执行，核对近期提交
+09:30:53 | c3d4e5f6 | 开始 | cwd=. | git status --short --untracked-files=all
+09:31:00 | c3d4e5f6 | 结束 | exit=0 | 核对全部未跟踪文件清单，缓存在 .gitignore 内已忽略
+09:31:00 | d4e5f6a7 | 开始 | cwd=. | git diff --stat
+09:31:06 | d4e5f6a7 | 结束 | exit=0 | 核对未提交变更概览，共 5 个已跟踪文件
+09:31:06 | e5f6a7b8 | 开始 | cwd=. | git diff -- .github/workflows/ci.yml AGENTS.md README.md scripts/check.sh
+09:31:12 | e5f6a7b8 | 结束 | exit=0 | 核对 CI 缓存配置、交接规范、README 与检查脚本变更
+09:54:09 | f6a7b8c9 | 开始 | cwd=. | git status --short --branch
+09:54:15 | f6a7b8c9 | 结束 | exit=0 | 确认 feat/cli-client 上 M1.8 与文档日志待提交文件
+09:54:15 | a7b8c9da | 开始 | cwd=. | git add .github/workflows/ci.yml AGENTS.md README.md scripts/check.sh cli docs/PROJECT.md gitlog

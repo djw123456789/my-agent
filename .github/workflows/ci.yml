@@ -55,7 +55,9 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-          cache-dependency-glob: "backend/uv.lock"
+          cache-dependency-glob: |
+            backend/uv.lock
+            cli/uv.lock
 
       - name: Install Python 3.12
         run: uv python install 3.12

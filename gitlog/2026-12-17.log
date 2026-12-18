@@ -1,0 +1,4 @@
+17:28:28 | 0c61aed6 | 开始 | cwd=. | git status --short --branch
+17:28:28 | 0c61aed6 | 结束 | exit=0 | 核对交接分支与未提交文件
+17:28:28 | 13a1e6e8 | 开始 | cwd=. | git log -5 --oneline
+17:28:28 | 13a1e6e8 | 结束 | exit=0 | 核对近期提交
