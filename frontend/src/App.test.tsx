@@ -1,7 +1,9 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import App from './App'
+
+const healthOk = { status: 'ok', version: '0.1.0' }
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -11,305 +13,648 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function requestUrl(input: RequestInfo | URL): string {
-  if (typeof input === 'string') {
-    return input
-  }
-  if (input instanceof URL) {
-    return input.toString()
-  }
-  return input.url
+  return typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
 }
 
-function authHeader(init?: RequestInit): string | undefined {
-  const headers = init?.headers
-  if (!headers || headers instanceof Headers || Array.isArray(headers)) {
-    return undefined
-  }
-  return (headers as Record<string, string>).Authorization
+function requestMethod(init?: RequestInit): string {
+  return (init?.method ?? 'GET').toUpperCase()
 }
 
-function routeFetch(handler: (url: string, init?: RequestInit) => Response | Promise<Response>) {
-  const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
-    return handler(requestUrl(input), init)
-  })
+function authHeader(init?: RequestInit): string | null {
+  const headers = init?.headers as Record<string, string> | undefined
+  return headers?.Authorization ?? null
+}
+
+function parseBody(init?: RequestInit): Record<string, unknown> {
+  return typeof init?.body === 'string'
+    ? (JSON.parse(init.body) as Record<string, unknown>)
+    : {}
+}
+
+function conversation(id: string, title: string, updatedAt: string) {
+  return { conversation_id: id, title, created_at: updatedAt, updated_at: updatedAt }
+}
+
+function message(
+  messageId: string,
+  role: 'user' | 'assistant',
+  content: string,
+  createdAt = new Date().toISOString(),
+) {
+  return { message_id: messageId, role, content, created_at: createdAt }
+}
+
+function stubFetch(
+  handler: (url: string, init?: RequestInit) => Promise<Response> | Response,
+) {
+  const fetchMock = vi.fn<typeof fetch>(async (input, init) => handler(requestUrl(input), init))
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
 }
 
-const healthOk = { status: 'ok', version: '0.1.0' }
-
-const conversationA = {
-  conversation_id: 'conv_a',
-  title: '终端联调',
-  created_at: '2026-12-18T03:00:00Z',
-  updated_at: '2026-12-18T03:05:00Z',
+function deferredResponse() {
+  let resolve!: (response: Response) => void
+  const promise = new Promise<Response>((resolver) => {
+    resolve = resolver
+  })
+  return { promise, resolve }
 }
 
-const conversationB = {
-  conversation_id: 'conv_b',
-  title: '网页会话',
-  created_at: '2026-12-18T03:01:00Z',
-  updated_at: '2026-12-18T03:06:00Z',
+async function login(user: ReturnType<typeof userEvent.setup>, token = 'secret-token') {
+  const input = await screen.findByLabelText('个人访问令牌')
+  await user.type(input, token)
+  await user.click(screen.getByRole('button', { name: '进入会话' }))
 }
 
-describe('App 健康检查', () => {
-  it('成功时展示服务状态与版本，并显示令牌输入页', async () => {
-    const fetchMock = routeFetch(() => jsonResponse(healthOk))
-
-    render(<App />)
-
-    expect(await screen.findByText('服务运行正常')).toBeInTheDocument()
-    expect(screen.getByText('ok')).toBeInTheDocument()
-    expect(screen.getByText('0.1.0')).toBeInTheDocument()
-    const tokenInput = screen.getByLabelText('个人访问令牌')
-    expect(tokenInput).toHaveAttribute('type', 'password')
-    expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument()
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/health',
-      expect.objectContaining({ method: 'GET' }),
-    )
-  })
-
-  it('连接失败时展示错误提示与重试按钮', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch')),
-    )
-
-    render(<App />)
-
-    expect(await screen.findByText('无法连接服务')).toBeInTheDocument()
-    expect(
-      screen.getByText('无法连接服务端，请确认后端已启动并可通过开发代理访问。'),
-    ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
-  })
-
-  it('点击重试后从失败状态恢复为成功', async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
-      .mockResolvedValueOnce(jsonResponse(healthOk))
-    vi.stubGlobal('fetch', fetchMock)
-    const user = userEvent.setup()
-
-    render(<App />)
-
-    const retryButton = await screen.findByRole('button', { name: '重试' })
-    await user.click(retryButton)
-
-    expect(await screen.findByText('服务运行正常')).toBeInTheDocument()
-    expect(screen.getByText('0.1.0')).toBeInTheDocument()
-    expect(screen.getByLabelText('个人访问令牌')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument()
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-  })
-})
-
-describe('App 令牌认证与会话列表', () => {
-  it('输入正确令牌后加载并展示会话列表', async () => {
+describe('网页端聊天界面', () => {
+  it('健康检查成功后展示密码框令牌页且不写浏览器存储', async () => {
     const setItemSpy = vi.spyOn(Storage.prototype, 'setItem')
-    const fetchMock = routeFetch((url, init) => {
+    const fetchMock = stubFetch((url) => {
       if (url === '/health') {
         return jsonResponse(healthOk)
       }
-      if (url === '/api/conversations' && init?.method === 'GET') {
-        expect(authHeader(init)).toBe('Bearer secret-token')
-        return jsonResponse({ items: [conversationA, conversationB] })
-      }
-      throw new Error(`未预期的请求：${url}`)
+      throw new Error(`unexpected ${url}`)
     })
     const user = userEvent.setup()
 
     render(<App />)
+    expect(screen.getByRole('status')).toHaveTextContent('正在检查服务状态')
 
-    await screen.findByText('服务运行正常')
-    await user.type(screen.getByLabelText('个人访问令牌'), 'secret-token')
-    await user.click(screen.getByRole('button', { name: '进入会话' }))
-
-    expect(await screen.findByRole('button', { name: /终端联调/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /网页会话/ })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '终端联调' })).toBeInTheDocument()
-    expect(screen.queryByLabelText('个人访问令牌')).not.toBeInTheDocument()
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/conversations',
-      expect.objectContaining({ method: 'GET' }),
-    )
+    const input = await screen.findByLabelText('个人访问令牌')
+    expect(input).toHaveAttribute('type', 'password')
+    expect(input).toHaveAttribute('autocomplete', 'off')
+    await user.type(input, 'secret-token')
     expect(setItemSpy).not.toHaveBeenCalled()
+    expect(fetchMock.mock.calls[0][0]).toBe('/health')
   })
 
-  it('令牌无效时展示 401 错误与请求 ID 并停留在输入页', async () => {
-    routeFetch((url) => {
-      if (url === '/health') {
-        return jsonResponse(healthOk)
+  it('健康检查连接失败后展示错误并可点击重试恢复', async () => {
+    let healthCalls = 0
+    stubFetch((url) => {
+      if (url !== '/health') {
+        throw new Error(`unexpected ${url}`)
       }
-      return jsonResponse(
-        {
-          error: {
-            code: 'UNAUTHORIZED',
-            message: '访问令牌缺失或无效',
-            request_id: 'req_unauthorized_1',
-          },
-        },
-        401,
-      )
+      healthCalls += 1
+      if (healthCalls === 1) {
+        return Promise.reject(new TypeError('Failed to fetch'))
+      }
+      return jsonResponse(healthOk)
     })
     const user = userEvent.setup()
 
     render(<App />)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('无法连接服务')
+    await user.click(screen.getByRole('button', { name: '重试' }))
+    await screen.findByLabelText('个人访问令牌')
+    expect(healthCalls).toBe(2)
+  })
 
-    await screen.findByText('服务运行正常')
-    await user.type(screen.getByLabelText('个人访问令牌'), 'bad-token')
-    await user.click(screen.getByRole('button', { name: '进入会话' }))
+  it('错误令牌返回 401 时展示错误码与请求 ID 并停留输入页', async () => {
+    stubFetch((url, init) => {
+      if (url === '/health') {
+        return jsonResponse(healthOk)
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
+        expect(authHeader(init)).toBe('Bearer wrong-token')
+        return jsonResponse(
+          {
+            error: {
+              code: 'UNAUTHORIZED',
+              message: '访问令牌缺失或无效',
+              request_id: 'req_unauthorized_1',
+            },
+          },
+          401,
+        )
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+    const user = userEvent.setup()
+
+    render(<App />)
+    await login(user, 'wrong-token')
 
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('UNAUTHORIZED')
+    expect(alert).toHaveTextContent('[UNAUTHORIZED]')
     expect(alert).toHaveTextContent('访问令牌缺失或无效')
     expect(alert).toHaveTextContent('req_unauthorized_1')
     expect(screen.getByLabelText('个人访问令牌')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '退出令牌' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '开启新对话' })).not.toBeInTheDocument()
   })
 
-  it('空列表支持新建会话并将新会话置顶选中', async () => {
-    const created = {
-      conversation_id: 'conv_new',
-      title: '新会话',
-      created_at: '2026-12-18T03:10:00Z',
-      updated_at: '2026-12-18T03:10:00Z',
-    }
-    const fetchMock = routeFetch((url, init) => {
+  it('正确令牌加载分组会话列表与选中会话历史且令牌仅存内存', async () => {
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem')
+    const todayIso = new Date().toISOString()
+    const yesterdayIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+    const convA = conversation('conv_a', '终端联调', todayIso)
+    const convB = conversation('conv_b', '网页会话', yesterdayIso)
+    const history = [
+      message('msg_u1', 'user', '历史提问'),
+      message('msg_a1', 'assistant', '历史回复'),
+    ]
+    const fetchMock = stubFetch((url, init) => {
       if (url === '/health') {
         return jsonResponse(healthOk)
       }
-      if (url === '/api/conversations' && init?.method === 'GET') {
-        return jsonResponse({ items: [] })
-      }
-      if (url === '/api/conversations' && init?.method === 'POST') {
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
         expect(authHeader(init)).toBe('Bearer secret-token')
+        return jsonResponse({ items: [convA, convB] })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'GET') {
+        return jsonResponse({ conversation_id: 'conv_a', items: history })
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+    const user = userEvent.setup()
+
+    render(<App />)
+    await login(user)
+
+    await screen.findByText('历史回复')
+    expect(screen.getByText('历史提问')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '终端联调' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(screen.getByRole('button', { name: '网页会话' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+    expect(screen.getByText('今天')).toBeInTheDocument()
+    expect(screen.getByText('昨天')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /服务正常/ })).toHaveTextContent('0.1.0')
+
+    const messageCall = fetchMock.mock.calls.find(
+      ([input]) => requestUrl(input) === '/api/conversations/conv_a/messages',
+    )
+    expect(messageCall).toBeTruthy()
+    expect(authHeader(messageCall?.[1])).toBe('Bearer secret-token')
+    expect(setItemSpy).not.toHaveBeenCalled()
+  })
+
+  it('空列表输入消息时自动创建会话并通过回车发送', async () => {
+    const created = conversation('conv_new', '新会话', new Date().toISOString())
+    let listCalls = 0
+    const sendBodies: Record<string, unknown>[] = []
+    stubFetch((url, init) => {
+      if (url === '/health') {
+        return jsonResponse(healthOk)
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
+        listCalls += 1
+        return jsonResponse({ items: listCalls === 1 ? [] : [created] })
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'POST') {
         return jsonResponse(created, 201)
       }
-      throw new Error(`未预期的请求：${url}`)
+      if (url === '/api/conversations/conv_new/messages' && requestMethod(init) === 'POST') {
+        const body = parseBody(init)
+        sendBodies.push(body)
+        return jsonResponse({
+          request_id: 'req_send_1',
+          conversation_id: 'conv_new',
+          client_message_id: body.client_message_id,
+          replayed: false,
+          user_message: message('msg_u1', 'user', String(body.text)),
+          reply: message('msg_a1', 'assistant', '固定回复：你好'),
+        })
+      }
+      throw new Error(`unexpected ${url}`)
     })
     const user = userEvent.setup()
 
     render(<App />)
+    await login(user)
 
-    await screen.findByText('服务运行正常')
-    await user.type(screen.getByLabelText('个人访问令牌'), 'secret-token')
-    await user.click(screen.getByRole('button', { name: '进入会话' }))
+    await screen.findByText('你好，有什么我能帮你的吗？')
+    const input = screen.getByLabelText('消息输入框')
+    await user.type(input, '你好{enter}')
 
-    expect(await screen.findByText('暂无会话，点击新建会话开始')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '新建会话' }))
-
-    expect(await screen.findByRole('heading', { name: '新会话' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /新会话/ })).toBeInTheDocument()
-    const postCall = fetchMock.mock.calls.find(
-      ([, init]) => init?.method === 'POST',
+    await screen.findByText('固定回复：你好')
+    expect(sendBodies).toHaveLength(1)
+    expect(sendBodies[0]).toMatchObject({ text: '你好' })
+    expect(String(sendBodies[0].client_message_id)).toMatch(/^web_[0-9a-f]{32}$/)
+    await screen.findByRole('button', { name: '新会话' })
+    expect(screen.getByRole('button', { name: '新会话' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
     )
-    expect(postCall?.[0]).toBe('/api/conversations')
+    expect(screen.getByLabelText('消息输入框')).toHaveValue('')
   })
 
-  it('刷新列表失败后可通过重试恢复', async () => {
-    let listCallCount = 0
-    routeFetch((url, init) => {
+  it('在已有会话中发送消息并展示固定回复', async () => {
+    const convA = conversation('conv_a', '终端联调', new Date().toISOString())
+    const sendBodies: Record<string, unknown>[] = []
+    stubFetch((url, init) => {
       if (url === '/health') {
         return jsonResponse(healthOk)
       }
-      if (url === '/api/conversations' && init?.method === 'GET') {
-        listCallCount += 1
-        if (listCallCount === 1) {
-          return jsonResponse({ items: [conversationA] })
-        }
-        if (listCallCount === 2) {
-          return Promise.reject(new TypeError('Failed to fetch'))
-        }
-        return jsonResponse({ items: [conversationA, conversationB] })
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
+        return jsonResponse({ items: [convA] })
       }
-      throw new Error(`未预期的请求：${url}`)
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'GET') {
+        return jsonResponse({ conversation_id: 'conv_a', items: [] })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'POST') {
+        const body = parseBody(init)
+        sendBodies.push(body)
+        expect(authHeader(init)).toBe('Bearer secret-token')
+        return jsonResponse({
+          request_id: 'req_send_1',
+          conversation_id: 'conv_a',
+          client_message_id: body.client_message_id,
+          replayed: false,
+          user_message: message('msg_u1', 'user', String(body.text)),
+          reply: message('msg_a1', 'assistant', '收到：测试消息'),
+        })
+      }
+      throw new Error(`unexpected ${url}`)
     })
     const user = userEvent.setup()
 
     render(<App />)
+    await login(user)
+    await screen.findByText('你好，有什么我能帮你的吗？')
+    const input = screen.getByLabelText('消息输入框')
+    await user.type(input, '测试消息')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
 
-    await screen.findByText('服务运行正常')
-    await user.type(screen.getByLabelText('个人访问令牌'), 'secret-token')
-    await user.click(screen.getByRole('button', { name: '进入会话' }))
-    await screen.findByRole('button', { name: /终端联调/ })
+    await screen.findByText('收到：测试消息')
+    expect(screen.getByText('测试消息')).toBeInTheDocument()
+    expect(sendBodies).toHaveLength(1)
+    expect(sendBodies[0]).toMatchObject({ text: '测试消息' })
+    expect(String(sendBodies[0].client_message_id)).toMatch(/^web_[0-9a-f]{32}$/)
+    expect(input).toHaveValue('')
+  })
 
-    await user.click(screen.getByRole('button', { name: '刷新' }))
+  it('等待回复期间显示正在思考并禁用重复提交', async () => {
+    const convA = conversation('conv_a', '终端联调', new Date().toISOString())
+    const pending = deferredResponse()
+    let sentBody: Record<string, unknown> | null = null
+    stubFetch((url, init) => {
+      if (url === '/health') {
+        return jsonResponse(healthOk)
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
+        return jsonResponse({ items: [convA] })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'GET') {
+        return jsonResponse({ conversation_id: 'conv_a', items: [] })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'POST') {
+        sentBody = parseBody(init)
+        return pending.promise
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+    const user = userEvent.setup()
+
+    render(<App />)
+    await login(user)
+    await screen.findByText('你好，有什么我能帮你的吗？')
+    await user.type(screen.getByLabelText('消息输入框'), '等待回复')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+
+    await screen.findByText('正在思考…')
+    expect(screen.getByLabelText('消息输入框')).toBeDisabled()
+    expect(screen.getByRole('button', { name: '发送消息' })).toBeDisabled()
+
+    await act(async () => {
+      pending.resolve(
+        jsonResponse({
+          request_id: 'req_send_1',
+          conversation_id: 'conv_a',
+          client_message_id: sentBody?.client_message_id,
+          replayed: false,
+          user_message: message('msg_u1', 'user', String(sentBody?.text)),
+          reply: message('msg_a1', 'assistant', '回复完成'),
+        }),
+      )
+    })
+
+    await screen.findByText('回复完成')
+    expect(screen.queryByText('正在思考…')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('消息输入框')).not.toBeDisabled()
+  })
+
+  it('发送失败保留消息并在重试时复用同一 client_message_id', async () => {
+    const convA = conversation('conv_a', '终端联调', new Date().toISOString())
+    const bodies: Record<string, unknown>[] = []
+    stubFetch((url, init) => {
+      if (url === '/health') {
+        return jsonResponse(healthOk)
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
+        return jsonResponse({ items: [convA] })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'GET') {
+        return jsonResponse({ conversation_id: 'conv_a', items: [] })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'POST') {
+        const body = parseBody(init)
+        bodies.push(body)
+        if (bodies.length === 1) {
+          return jsonResponse(
+            {
+              error: {
+                code: 'REPLY_TIMEOUT',
+                message: '助手响应超时，请稍后重试',
+                request_id: 'req_timeout_1',
+              },
+            },
+            504,
+          )
+        }
+        return jsonResponse({
+          request_id: 'req_send_2',
+          conversation_id: 'conv_a',
+          client_message_id: body.client_message_id,
+          replayed: true,
+          user_message: message('msg_u1', 'user', String(body.text)),
+          reply: message('msg_a1', 'assistant', '重试成功回复'),
+        })
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+    const user = userEvent.setup()
+
+    render(<App />)
+    await login(user)
+    await screen.findByText('你好，有什么我能帮你的吗？')
+    await user.type(screen.getByLabelText('消息输入框'), '失败重试消息')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('[REPLY_TIMEOUT]')
+    expect(alert).toHaveTextContent('req_timeout_1')
+    expect(screen.getByText('失败重试消息')).toBeInTheDocument()
+    expect(screen.getByLabelText('消息输入框')).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: '重试发送' }))
+
+    await screen.findByText('重试成功回复')
+    expect(bodies).toHaveLength(2)
+    expect(bodies[1].client_message_id).toBe(bodies[0].client_message_id)
+    expect(bodies[1].text).toBe('失败重试消息')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('切换会话后迟到回复按原会话更新，不串入当前会话', async () => {
+    const convA = conversation('conv_a', '终端联调', new Date().toISOString())
+    const convB = conversation('conv_b', '网页会话', new Date().toISOString())
+    const convBHistory = [
+      message('msg_b1', 'user', 'B 历史提问'),
+      message('msg_b2', 'assistant', 'B 历史回复'),
+    ]
+    let aHistory = [message('msg_a_old', 'assistant', 'A 旧回复')]
+    const pending = deferredResponse()
+    let sentBody: Record<string, unknown> | null = null
+    stubFetch((url, init) => {
+      if (url === '/health') {
+        return jsonResponse(healthOk)
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
+        return jsonResponse({ items: [convA, convB] })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'GET') {
+        return jsonResponse({ conversation_id: 'conv_a', items: aHistory })
+      }
+      if (url === '/api/conversations/conv_b/messages' && requestMethod(init) === 'GET') {
+        return jsonResponse({ conversation_id: 'conv_b', items: convBHistory })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'POST') {
+        sentBody = parseBody(init)
+        return pending.promise
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+    const user = userEvent.setup()
+
+    render(<App />)
+    await login(user)
+    await screen.findByText('A 旧回复')
+
+    await user.type(screen.getByLabelText('消息输入框'), 'A 新消息')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+    await screen.findByText('正在思考…')
+
+    await user.click(screen.getByRole('button', { name: '网页会话' }))
+    await screen.findByText('B 历史回复')
+    expect(screen.queryByText('A 新消息')).not.toBeInTheDocument()
+
+    await act(async () => {
+      pending.resolve(
+        jsonResponse({
+          request_id: 'req_send_a',
+          conversation_id: 'conv_a',
+          client_message_id: sentBody?.client_message_id,
+          replayed: false,
+          user_message: message('msg_a_new_user', 'user', 'A 新消息'),
+          reply: message('msg_a_new_reply', 'assistant', 'A 私有回复'),
+        }),
+      )
+    })
+    aHistory = [
+      ...aHistory,
+      message('msg_a_new_user', 'user', 'A 新消息'),
+      message('msg_a_new_reply', 'assistant', 'A 私有回复'),
+    ]
+
+    expect(screen.queryByText('A 私有回复')).not.toBeInTheDocument()
+    expect(screen.getByText('B 历史回复')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '终端联调' }))
+    await screen.findByText('A 私有回复')
+    expect(screen.queryByText('B 历史回复')).not.toBeInTheDocument()
+  })
+
+  it('消息历史加载失败时展示错误并可重试加载', async () => {
+    const convA = conversation('conv_a', '终端联调', new Date().toISOString())
+    let historyCalls = 0
+    stubFetch((url, init) => {
+      if (url === '/health') {
+        return jsonResponse(healthOk)
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
+        return jsonResponse({ items: [convA] })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'GET') {
+        historyCalls += 1
+        if (historyCalls === 1) {
+          return Promise.reject(new TypeError('Failed to fetch'))
+        }
+        return jsonResponse({
+          conversation_id: 'conv_a',
+          items: [message('msg_u1', 'user', '恢复的历史')],
+        })
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+    const user = userEvent.setup()
+
+    render(<App />)
+    await login(user)
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('无法连接服务端')
     await user.click(within(alert).getByRole('button', { name: '重试' }))
 
-    expect(await screen.findByRole('button', { name: /网页会话/ })).toBeInTheDocument()
+    await screen.findByText('恢复的历史')
+    expect(historyCalls).toBe(2)
   })
 
-  it('退出令牌后清除会话并返回令牌输入页', async () => {
-    routeFetch((url, init) => {
+  it('刷新会话列表失败后可重试并更新列表', async () => {
+    const convA = conversation('conv_a', '终端联调', new Date().toISOString())
+    const convB = conversation('conv_b', '网页会话', new Date().toISOString())
+    let listCalls = 0
+    stubFetch((url, init) => {
       if (url === '/health') {
         return jsonResponse(healthOk)
       }
-      if (url === '/api/conversations' && init?.method === 'GET') {
-        return jsonResponse({ items: [conversationA] })
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
+        listCalls += 1
+        if (listCalls === 1) {
+          return jsonResponse({ items: [convA] })
+        }
+        if (listCalls === 2) {
+          return Promise.reject(new TypeError('Failed to fetch'))
+        }
+        return jsonResponse({ items: [convB, convA] })
       }
-      throw new Error(`未预期的请求：${url}`)
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'GET') {
+        return jsonResponse({ conversation_id: 'conv_a', items: [] })
+      }
+      throw new Error(`unexpected ${url}`)
     })
     const user = userEvent.setup()
 
     render(<App />)
+    await login(user)
+    await screen.findByText('你好，有什么我能帮你的吗？')
 
-    await screen.findByText('服务运行正常')
-    await user.type(screen.getByLabelText('个人访问令牌'), 'secret-token')
-    await user.click(screen.getByRole('button', { name: '进入会话' }))
-    await screen.findByRole('button', { name: /终端联调/ })
+    await user.click(screen.getByRole('button', { name: '刷新会话' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('无法连接服务端')
+    await user.click(within(alert).getByRole('button', { name: '重试' }))
 
-    await user.click(screen.getByRole('button', { name: '退出令牌' }))
-
-    expect(screen.getByLabelText('个人访问令牌')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /终端联调/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '退出令牌' })).not.toBeInTheDocument()
+    await screen.findByRole('button', { name: '网页会话' })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('工作区请求返回 401 时清除令牌并要求重新输入', async () => {
-    let listCallCount = 0
-    routeFetch((url, init) => {
+  it('工作区请求返回 401 时清除令牌并退回输入页', async () => {
+    const convA = conversation('conv_a', '终端联调', new Date().toISOString())
+    let listCalls = 0
+    stubFetch((url, init) => {
       if (url === '/health') {
         return jsonResponse(healthOk)
       }
-      if (url === '/api/conversations' && init?.method === 'GET') {
-        listCallCount += 1
-        if (listCallCount === 1) {
-          return jsonResponse({ items: [conversationA] })
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
+        listCalls += 1
+        if (listCalls === 1) {
+          return jsonResponse({ items: [convA] })
         }
         return jsonResponse(
           {
             error: {
               code: 'UNAUTHORIZED',
               message: '访问令牌缺失或无效',
-              request_id: 'req_expired_2',
+              request_id: 'req_expired_1',
             },
           },
           401,
         )
       }
-      throw new Error(`未预期的请求：${url}`)
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'GET') {
+        return jsonResponse({ conversation_id: 'conv_a', items: [] })
+      }
+      throw new Error(`unexpected ${url}`)
     })
     const user = userEvent.setup()
 
     render(<App />)
+    await login(user)
+    await screen.findByText('你好，有什么我能帮你的吗？')
 
-    await screen.findByText('服务运行正常')
-    await user.type(screen.getByLabelText('个人访问令牌'), 'secret-token')
-    await user.click(screen.getByRole('button', { name: '进入会话' }))
-    await screen.findByRole('button', { name: /终端联调/ })
-
-    await user.click(screen.getByRole('button', { name: '刷新' }))
+    await user.click(screen.getByRole('button', { name: '刷新会话' }))
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('登录状态已失效')
-    expect(alert).toHaveTextContent('req_expired_2')
+    expect(alert).toHaveTextContent('req_expired_1')
     expect(screen.getByLabelText('个人访问令牌')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '退出令牌' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '开启新对话' })).not.toBeInTheDocument()
+  })
+
+  it('点击开启新对话创建并选中新会话', async () => {
+    const convA = conversation('conv_a', '终端联调', new Date().toISOString())
+    const created = conversation('conv_new', '全新会话', new Date().toISOString())
+    const fetchMock = stubFetch((url, init) => {
+      if (url === '/health') {
+        return jsonResponse(healthOk)
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
+        return jsonResponse({ items: [convA] })
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'POST') {
+        expect(authHeader(init)).toBe('Bearer secret-token')
+        return jsonResponse(created, 201)
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'GET') {
+        return jsonResponse({
+          conversation_id: 'conv_a',
+          items: [message('msg_a1', 'assistant', '旧会话回复')],
+        })
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+    const user = userEvent.setup()
+
+    render(<App />)
+    await login(user)
+    await screen.findByText('旧会话回复')
+
+    await user.click(screen.getByRole('button', { name: '开启新对话' }))
+
+    await screen.findByText('你好，有什么我能帮你的吗？')
+    expect(screen.getByRole('button', { name: '全新会话' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(screen.getByLabelText('消息输入框')).not.toBeDisabled()
+    expect(
+      fetchMock.mock.calls.some(
+        ([input]) => requestUrl(input) === '/api/conversations/conv_new/messages',
+      ),
+    ).toBe(false)
+  })
+
+  it('退出令牌后清空工作区并回到输入页', async () => {
+    const convA = conversation('conv_a', '终端联调', new Date().toISOString())
+    stubFetch((url, init) => {
+      if (url === '/health') {
+        return jsonResponse(healthOk)
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
+        return jsonResponse({ items: [convA] })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'GET') {
+        return jsonResponse({
+          conversation_id: 'conv_a',
+          items: [message('msg_a1', 'assistant', '旧会话回复')],
+        })
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+    const user = userEvent.setup()
+
+    render(<App />)
+    await login(user)
+    await screen.findByText('旧会话回复')
+
+    await user.click(screen.getByRole('button', { name: '退出令牌' }))
+
+    expect(screen.getByLabelText('个人访问令牌')).toHaveValue('')
+    expect(screen.queryByText('旧会话回复')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '开启新对话' })).not.toBeInTheDocument()
   })
 })
