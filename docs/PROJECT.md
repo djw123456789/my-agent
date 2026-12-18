@@ -1,15 +1,15 @@
 # My Agent 开发进度与 AI 交接
 
-**最后更新 2026-12-18（北京时间） · M1.8 复审问题 R-04 至 R-06 已修复，提交 `bdd491f` 并创建 PR #6；仓库检查与真实联调通过，待合并后进入 M1.9。**
+**最后更新 2026-12-18（北京时间） · M1.8 已合并（PR #6，`6b8806f`）；M1.9 第一小步健康检查页面已提交 `171c34a` 并创建 PR #7，本地检查、真实浏览器验收与 CI 双检查均通过，待 squash 合并。**
 
 任何接手本项目的 AI 都必须阅读并持续维护本文件。这里集中记录当前进度和下一步，技术决策见 [架构与工程规范](ARCHITECTURE.md)，运行命令见 [README](../README.md)，AI 操作规则见 [AGENTS.md](../AGENTS.md)。
 
 ## 现在从哪里接手
 
 - **目标**　参考 nanobot 开发个人 AI 助手。用户通过终端和网页对话，助手能调用模型和工具、保存会话，最终以 Docker 镜像在 Linux 服务器上线并演练回退。用户的学习目标是亲自经历每一步工程迭代。
-- **工作现场**　位于 `feat/cli-client`，HEAD 为 `bdd491f`（PR #6，基于 main `a53081d`）。M1.8 的 `cli/`、README、AGENTS.md、检查脚本、CI 工作流、本文件与 Git 日志已提交并推送；PR #6 待合并。
-- **下一项任务**　复审 PR #6 的检查结果，按授权 squash 合并；随后从最新 `main` 创建新分支开始 M1.9 第一小步（React + TypeScript + Vite 页面与健康检查）。
-- **接下来的功能**　M1.9 第一小步保持原计划：只做 React + TypeScript + Vite 页面与健康检查。开发时代理到后端的 `/health`，展示版本、连接失败提示与重试按钮。用组件测试验证成功、失败和重试恢复，最后在浏览器连接真实后端验收。
+- **工作现场**　位于 `feat/web-health`，HEAD 为 `171c34a`（PR #7，基于 main `6b8806f`）。M1.9 第一小步的 `frontend/`、检查脚本、CI 工作流、README 已提交并推送；PR #7 的 GitHub 检查（PR Title、Backend Checks）均通过，待 squash 合并；本地验收进程已停止。
+- **下一项任务**　按授权 squash 合并 PR #7，同步 `main` 后从最新 `main` 创建新分支推进 M1.9 下一小步（认证与会话列表）。
+- **接下来的功能**　M1.9 继续按健康检查、认证与会话列表、发送与历史恢复分步交付。下一小步先接入令牌认证和会话列表，保持开发代理访问后端并补组件测试。
 
 ## 路线与验收
 
@@ -23,8 +23,8 @@
 | M1.3 | 业务接口 Bearer 认证 | PR #4，认证测试 14 项通过，样例令牌问题见下文 |
 | M1.4–M1.5 | 创建、列出会话 | PR #5 已合并，覆盖会话隔离和最近活动排序 |
 | M1.6–M1.7 | 固定回复、消息历史、幂等与重试 | PR #5 已合并，会话与消息共 11 项测试通过 |
-| M1.8 | CLI 健康检查、单次命令与交互聊天 | 已实现并通过复审修复，PR #6（`bdd491f`）；`./scripts/check.sh` 全部通过（backend 46 项、cli 9 项）；真实后端联调通过；待合并 |
-| M1.9 | Web 客户端 | 待开发。按健康检查、认证与会话列表、发送与历史恢复分步交付 |
+| M1.8 | CLI 健康检查、单次命令与交互聊天 | PR #6 已合并为 `6b8806f`；`./scripts/check.sh` 全部通过（backend 46 项、cli 9 项）；真实后端联调通过 |
+| M1.9 | Web 客户端 | 第一小步健康检查页面已提交 `171c34a` 并创建 PR #7：frontend 8 项测试通过，真实浏览器覆盖成功、失败与重试恢复，CI 双检查通过，待合并；认证与会话列表、发送与历史恢复待开发 |
 | M1.10 | Playwright 端到端验收 | 待开发。真实浏览器新建会话、发送、刷新并核对历史 |
 | M2 | 真实模型 | 待开发。替换固定回复实现，验证普通对话、超时和错误提示 |
 | M3 | LangGraph 工具调用 | 待开发。查询上海时间，验证实际工具调用和结果回传 |
@@ -33,13 +33,15 @@
 
 ## 运行与验证
 
-从仓库根目录执行 `./scripts/check.sh`，检查后端和 CLI 的依赖锁、Ruff 与 pytest。启动与联调按 [README 快速开始](../README.md#快速开始) 操作。服务端和 CLI 使用同一个私有随机值配置 `MY_AGENT_ACCESS_TOKEN`。内存存储随进程重启清空。
+从仓库根目录执行 `./scripts/check.sh`，依次检查后端与 CLI 的依赖锁、Ruff 与 pytest，以及前端的 `npm ci`、oxlint、类型检查、Vitest 与生产构建。启动与联调按 [README 快速开始](../README.md#快速开始) 操作。服务端和 CLI 使用同一个私有随机值配置 `MY_AGENT_ACCESS_TOKEN`。内存存储随进程重启清空。
 
 **M1.8 联调顺序**　运行 `health` 验证免认证访问，运行 `new` 取得会话 ID，再用 `send`、`history`、`list` 核对回复和顺序。进入 `chat` 验证切换会话、失败后 `/retry` 复用消息 ID、历史无重复。记录实际结果和未覆盖情况。
 
 **M1.8 联调结果（2026-12-18）**　已连接真实后端（临时随机令牌、内存存储）执行上述顺序：免认证 `health` 正常；非交互缺失令牌退出码 2，错误令牌返回 `UNAUTHORIZED` 及请求 ID（退出码 1）；`new`、两次 `send`、`history`、`list`（最近活动排序与自动标题）正常；交互 `chat` 的发送、`/history`、`/list`、`/switch`（成功、缺参、不存在）、`/retry` 空提示与 `/new` 均符合预期。以 2 秒模拟延迟重启后端后：0.5 秒客户端读超时打印 `/retry` 提示，等待服务端完成后重放同一 `client_message_id` 成功且历史仅 2 条；单次 `send` 同 ID 重试同理；服务端 1 秒超时返回 `REPLY_TIMEOUT`（含请求 ID、退出码 1、历史无半截消息）。后端日志按请求 ID 串联且未记录令牌或消息正文。当时发现的系统代理继承问题已在 R-05 修复为 `trust_env=False`，回归验证后端关闭且系统代理开启时无需 `NO_PROXY` 即返回连接失败退出码 3。未覆盖：真实终端键盘输入令牌、远端 CI、多进程与持久化。
 
-**代码入口**　[CLI 命令](../cli/src/my_agent_cli/main.py) → [HTTP 客户端](../cli/src/my_agent_cli/client.py) → [路由](../backend/app/api/routes.py) → [对话服务](../backend/app/chat/service.py) → [会话存储](../backend/app/chat/store.py) 与 [回复生成器](../backend/app/agent/responder.py)。[应用工厂](../backend/app/main.py) 负责组装依赖。
+**M1.9 第一小步验收（2026-12-18）**　`./scripts/check.sh` 退出码 0：backend 46 项、cli 9 项、frontend 8 项测试通过，lint 0 warning、类型检查与生产构建通过。真实浏览器经 Vite 开发代理连接真实后端：后端运行时显示“服务运行正常”、状态 `ok` 与版本 `0.1.0`；停止后端刷新显示“无法连接服务”与 HTTP 502 提示及重试按钮；重启后端点击重试后恢复成功状态。验收后已停止后端与 Vite 进程并确认端口释放。未覆盖：生产构建经反向代理访问后端、远程 CI、自动化浏览器测试（M1.10）。
+
+**代码入口**　[CLI 命令](../cli/src/my_agent_cli/main.py) → [HTTP 客户端](../cli/src/my_agent_cli/client.py) → [路由](../backend/app/api/routes.py) → [对话服务](../backend/app/chat/service.py) → [会话存储](../backend/app/chat/store.py) 与 [回复生成器](../backend/app/agent/responder.py)；网页端入口为 [App](../frontend/src/App.tsx) 与 [健康检查请求](../frontend/src/api/health.ts)。[应用工厂](../backend/app/main.py) 负责组装依赖。
 
 ## 审查与遗留问题
 
@@ -80,3 +82,4 @@
 | 2026-12-17 | 首次交接，汇总 M0 至 M1.8 | 本地分别运行后端与 CLI 的 pytest，46 + 7 项通过。HEAD 为 `a53081d`，CLI 尚未提交。本次未验证远程 CI 与真实联调 | 复审 CLI，跟踪 R-02，再推进网页健康检查 |
 | 2026-12-18 | 复审 M1.8 CLI 并完成真实后端联调 | `./scripts/check.sh`：backend 46 项通过，cli 因 4 处 E501 失败；单独验证 cli 格式检查通过、pytest 7 项通过。真实后端联调（临时随机令牌，延迟 0/2 秒，超时 0.5/1 秒）覆盖健康检查、认证失败、单次命令、交互切换与 `/retry` 幂等重放、504 与断连退出码，历史无重复；发现 R-04、R-05、R-06。未提交、未建 PR | 修复 R-04 至 R-06 并回归 `./scripts/check.sh`，复审后提交并建 PR |
 | 2026-12-18 | 修复 M1.8 复审问题并提交 PR #6 | 拆分 4 处 E501；CLI 禁用系统/环境代理并补单测；2xx 必填字段与列表项校验统一抛 `INVALID_RESPONSE` 并补单测。`./scripts/check.sh`：backend 46 项、cli 9 项通过；真实后端直连回归 `health/new/send/history` 通过；系统代理开启且后端关闭时 `health` 返回连接失败退出码 3。提交 `bdd491f`，推送并创建 PR #6，未合并 | 复审 PR #6 检查并按授权合并；随后开始 M1.9 第一小步 |
+| 2026-12-18 | 合并 PR #6 并实现 M1.9 健康检查页面 | PR #6 两项检查通过后 squash 合并为 `6b8806f`。新增 React + TypeScript + Vite 前端：开发代理 `/health`，展示状态与版本、失败提示和重试按钮；接入 `./scripts/check.sh` 与 CI。检查全部通过：backend 46 项、cli 9 项、frontend 8 项；真实浏览器验证成功、失败与重试恢复。提交 `171c34a`，推送并创建 PR #7，本地与远端 CI 双检查均通过，待合并 | 按授权 squash 合并 PR #7，同步 main 后推进 M1.9 认证与会话列表 |

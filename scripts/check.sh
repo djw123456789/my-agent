@@ -46,11 +46,39 @@ run_uv_project_checks() {
   log_info "${label} 质量检查通过"
 }
 
+# 对 Node 前端子工程执行锁定依赖安装、Oxlint、TypeScript 类型检查、Vitest 与生产构建。
+run_frontend_checks() {
+  local label="$1"
+  local project_dir="$2"
+  log_info "开始 ${label} 质量检查 dir=${project_dir}"
+
+  require_command node
+  require_command npm
+
+  log_info "[${label}] 步骤 1/5：按 package-lock.json 安装锁定依赖"
+  npm --prefix "${project_dir}" ci --no-audit --no-fund
+
+  log_info "[${label}] 步骤 2/5：执行 Oxlint 静态代码规范检查"
+  npm --prefix "${project_dir}" run lint
+
+  log_info "[${label}] 步骤 3/5：执行 TypeScript 类型检查"
+  npm --prefix "${project_dir}" run typecheck
+
+  log_info "[${label}] 步骤 4/5：执行 Vitest 单元与组件测试"
+  npm --prefix "${project_dir}" run test
+
+  log_info "[${label}] 步骤 5/5：执行生产构建验证"
+  npm --prefix "${project_dir}" run build
+
+  log_info "${label} 质量检查通过"
+}
+
 # 主入口：按模块依次运行当前仓库的全部基础质量门禁。
 main() {
   log_info "启动仓库基础检查 repo_root=${REPO_ROOT}"
   run_uv_project_checks "backend" "${REPO_ROOT}/backend"
   run_uv_project_checks "cli" "${REPO_ROOT}/cli"
+  run_frontend_checks "frontend" "${REPO_ROOT}/frontend"
   log_info "全部基础检查通过"
 }
 
