@@ -9,8 +9,11 @@ interface MessageListProps {
   messages: Message[]
   pending: PendingSend | null
   onRetrySend: () => void
+  onEditFailedSend: () => void
+  onDiscardFailedSend: () => void
 }
 
+/** 将 ISO 时间戳格式化为当前界面的 24 小时制时分文本。 */
 function formatMessageTime(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) {
@@ -23,7 +26,14 @@ function formatMessageTime(value: string): string {
   })
 }
 
-export function MessageList({ messages, pending, onRetrySend }: MessageListProps) {
+/** 渲染消息历史流、发送中占位以及发送失败后的重试/编辑/放弃操作区。 */
+export function MessageList({
+  messages,
+  pending,
+  onRetrySend,
+  onEditFailedSend,
+  onDiscardFailedSend,
+}: MessageListProps) {
   const endRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -64,9 +74,21 @@ export function MessageList({ messages, pending, onRetrySend }: MessageListProps
       {pending?.status === 'error' && (
         <div className="message-error" role="alert">
           <p>{pending.message}</p>
-          <button type="button" className="retry-button" onClick={onRetrySend}>
-            重试发送
-          </button>
+          <div className="message-error-actions">
+            <button type="button" className="retry-button" onClick={onRetrySend}>
+              重试发送
+            </button>
+            <button type="button" className="retry-button" onClick={onEditFailedSend}>
+              重新编辑
+            </button>
+            <button
+              type="button"
+              className="retry-button retry-button--muted"
+              onClick={onDiscardFailedSend}
+            >
+              放弃
+            </button>
+          </div>
         </div>
       )}
       <div ref={endRef} aria-hidden="true" />

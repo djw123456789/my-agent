@@ -704,6 +704,22 @@ textarea:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.message-error-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.retry-button--muted {
+  color: var(--muted);
+  border-color: var(--border);
+}
+
+.retry-button--muted:hover {
+  color: var(--text);
+}
+
 /* 输入区 */
 .composer-wrap {
   width: 100%;
