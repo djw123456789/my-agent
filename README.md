@@ -9,6 +9,7 @@
 ```text
 backend/            FastAPI 服务端（配置加载、鉴权、会话管理与固定回复接口）
 cli/                Python 终端客户端（单次子命令、交互式连续对话与失败 /retry 重试）
+frontend/           React + TypeScript + Vite 网页端（当前提供健康检查页面）
 docs/               技术架构与工程交付规范
 gitlog/             AI 执行 Git 命令的审计日志（按北京时间每日一文件）
 scripts/check.sh    本地与 CI 共用的一键基础质量检查脚本
@@ -19,7 +20,7 @@ scripts/check.sh    本地与 CI 共用的一键基础质量检查脚本
 
 - Python 3.12+
 - [uv](https://docs.astral.sh/uv/)（管理 Python 虚拟环境与 `uv.lock` 锁文件）
-- 可选：Node.js 20+（用于在本地运行 `commitlint` 校验提交 / PR 标题）
+- Node.js 22+ 与 npm（前端开发、构建、检查与 commitlint 校验）
 
 ## 快速开始
 
@@ -29,7 +30,7 @@ scripts/check.sh    本地与 CI 共用的一键基础质量检查脚本
 ./scripts/check.sh
 ```
 
-该脚本会依次对 `backend/` 与 `cli/` 校验 `uv.lock` 锁文件一致性、执行 `ruff check` 静态规范检查、`ruff format --check` 格式校验以及 `pytest` 单元测试。
+该脚本会依次对 `backend/` 与 `cli/` 校验 `uv.lock` 锁文件一致性、执行 `ruff check` 静态规范检查、`ruff format --check` 格式校验以及 `pytest` 单元测试；并对 `frontend/` 按 `package-lock.json` 安装依赖后执行 `oxlint`、TypeScript 类型检查、Vitest 与生产构建。
 
 ### 2. 本地启动后端服务
 
@@ -81,6 +82,20 @@ uv run my-agent list
 # 交互式连续对话模式（支持 /new、/list、/switch <id>、/history、失败后 /retry、/quit）
 uv run my-agent chat
 ```
+
+### 4. 使用网页端（`frontend/`）
+
+先启动后端服务（默认 `http://127.0.0.1:8000`），再另开一个终端启动 Vite 开发服务器：
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+打开终端提示的本地地址（默认 `http://localhost:5173`）。开发服务器将 `/health` 代理到后端，页面展示服务状态与版本；连接失败时会显示错误提示与“重试”按钮。
+
+前端单独检查命令：`npm run lint`、`npm run typecheck`、`npm run test`、`npm run build`（已在 `./scripts/check.sh` 中统一执行）。
 
 ## 分支、提交与 PR 流程
 
