@@ -21,6 +21,7 @@ scripts/check.sh    本地与 CI 共用的一键基础质量检查脚本
 - Python 3.12+
 - [uv](https://docs.astral.sh/uv/)（管理 Python 虚拟环境与 `uv.lock` 锁文件）
 - Node.js 22+ 与 npm（前端开发、构建、检查与 commitlint 校验）
+- Google Chrome（轻量端到端测试默认使用系统 Chrome，可用 `PLAYWRIGHT_CHANNEL` 覆盖）
 
 ## 快速开始
 
@@ -104,6 +105,14 @@ npm run dev
 
 前端单独检查命令：`npm run lint`、`npm run typecheck`、`npm run test`、`npm run build`（已在 `./scripts/check.sh` 中统一执行）。
 
+轻量端到端测试使用 Playwright（单浏览器 Chromium，1 worker），自动在 `8010` 启动临时内存后端并在 `5174` 启动 Vite 开发服务，无需手动启动服务或配置 `backend/.env`：
+
+```bash
+npm --prefix frontend run test:e2e
+```
+
+需要观察浏览器界面时运行 `npm --prefix frontend run test:e2e -- --headed`；测试失败后可在 `frontend/` 下运行 `npx playwright show-report` 查看报告。若运行环境没有系统 Chrome，可执行 `npx --prefix frontend playwright install chromium` 并设置 `PLAYWRIGHT_CHANNEL=chromium` 使用 Playwright 内置浏览器。
+
 ## 分支、提交与 PR 流程
 
 1. 从最新 `main` 创建短期功能分支，例如 `feat/api-auth-errors`、`ci/quality-checks`。
@@ -115,4 +124,4 @@ npm run dev
    ```
 3. 提交前执行 `./scripts/check.sh` 确认全部通过。
 4. 推送分支并在 GitHub 发起 Pull Request，按模板填写变更原因、验证证据与回退说明。
-5. GitHub Actions（`PR Title` + `Backend Checks`）通过且代码审查无阻塞项后，使用 **Squash and merge** 合并回 `main`。
+5. GitHub Actions（`PR Title` + `Backend Checks` + `E2E Checks`）通过且代码审查无阻塞项后，使用 **Squash and merge** 合并回 `main`。
