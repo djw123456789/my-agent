@@ -1,14 +1,14 @@
 # My Agent 开发进度与 AI 交接
 
-**最后更新 2026-12-21（北京时间） · 前端 Hooks 重构已在 `refactor/web-hooks` 实现并通过本地验证（frontend 54 项、E2E 4 项），待提交 PR 与 CI 合并；下一步推进 M2 真实模型。**
+**最后更新 2026-12-21（北京时间） · 前端 Hooks 重构已通过 PR #19 合并为 `87e8775`，三项 CI 与本地验证通过；下一步推进 M2 真实模型。**
 
 任何接手本项目的 AI 都必须阅读并持续维护本文件。这里集中记录当前进度和下一步，技术决策见 [架构与工程规范](ARCHITECTURE.md)，运行命令见 [README](../README.md)，AI 操作规则见 [AGENTS.md](../AGENTS.md)。
 
 ## 现在从哪里接手
 
 - **目标**　参考 nanobot 开发个人 AI 助手。用户通过终端和网页对话，助手能调用模型和工具、保存会话，最终以 Docker 镜像在 Linux 服务器上线并演练回退。用户的学习目标是亲自经历每一步工程迭代。
-- **工作现场**　分支 `refactor/web-hooks` 已完成前端 Hooks 重构：`frontend/src/App.tsx` 由 751 行降至 102 行，仅保留渲染与轻量派生；状态与副作用拆分至 `frontend/src/hooks/` 下 `chatState.ts`、`useHealthCheck.ts`、`useConversationMessages.ts`、`useConversationList.ts`、`useMessageComposer.ts`、`useChatSession.ts`；新增 `chatState.test.ts` 与 `useHealthCheck.test.tsx` 共 10 项单测，`App.test.tsx` 21 项断言未改，E2E 4 项未改。
-- **下一项任务**　提交并推送 `refactor/web-hooks`，创建 PR 并等待 `PR Title`、`Backend Checks`、`E2E Checks` 三项 CI 通过后 squash 合并、清理分支并同步文档；随后输出 M2 真实模型开工前审核文档。
+- **工作现场**　`main` 已同步 `87e8775`（PR #19 squash 合并），远端与本地 `refactor/web-hooks` 分支及临时脚本已清理。前端 Hooks 重构完成：`frontend/src/App.tsx` 由 751 行降至 102 行，仅保留渲染与轻量派生；状态与副作用位于 `frontend/src/hooks/` 下 `chatState.ts`、`useHealthCheck.ts`、`useConversationMessages.ts`、`useConversationList.ts`、`useMessageComposer.ts`、`useChatSession.ts`；`chatState.test.ts` 与 `useHealthCheck.test.tsx` 共 10 项单测，`App.test.tsx` 21 项断言未改，E2E 4 项未改。
+- **下一项任务**　从最新 `main` 输出 M2 真实模型开工前审核文档（替换固定回复，明确普通对话、超时与错误处理方案），等待用户确认后再创建分支实施。
 - **接下来的功能**　推进 M2 真实模型（替换固定回复实现，验证普通对话、超时和错误提示），按先审核后编码推进。发现更合适的实现时先说明收益、代价和切换成本，由用户决定是否采用。
 
 ## 路线与验收
@@ -26,7 +26,7 @@
 | M1.8 | CLI 健康检查、单次命令与交互聊天 | PR #6 已合并为 `6b8806f`；`./scripts/check.sh` 全部通过（backend 46 项、cli 9 项）；真实后端联调通过 |
 | M1.9 | Web 客户端 | 第一小步健康检查页面已合并（PR #7，`1ab241f`）；第二小步令牌认证与会话列表已合并（PR #9，`87aeb6b`）；第三小步聊天界面与发送/历史恢复已合并（PR #11，`86e48b0`）：全屏两栏、时间分组会话栏、历史、幂等重试与迟到回复隔离；frontend 35 项测试通过，真实浏览器验证发送、切换、刷新恢复、失败重试与 502/健康恢复；专属狐狸 Logo 已合并（PR #13，`5f43302`）：令牌页、侧栏、状态页、空态与 favicon，frontend 38 项测试通过，真实浏览器验证展示与重试恢复流程；R-07 失败消息编辑与放弃、R-08 延迟历史覆盖防护、R-09 会话列表并发竞态防护已通过 PR #15（`6d26543`）合并（frontend 44 项测试通过） |
 | M1.10 | 轻量 Playwright | 已通过 PR #17 合并为 `cc856df`：单浏览器（系统 Chrome，可用 `PLAYWRIGHT_CHANNEL` 覆盖）、1 worker，单个 `chat.spec.ts` 覆盖登录与创建会话、发送与刷新后重新认证恢复历史、422 失败后重新编辑、504 失败后重试幂等；三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过，`npm --prefix frontend run test:e2e` 4 项通过 |
-| 前端 Hooks 重构 | 拆分 App 状态与副作用 | 本地实现并验证通过，待提交与 CI 合并：新增 `frontend/src/hooks/` 下 6 个模块与 2 个测试文件（新增 10 项），`App.tsx` 由 751 行降至 102 行；frontend 54 项与 E2E 4 项通过 |
+| 前端 Hooks 重构 | 拆分 App 状态与副作用 | 已通过 PR #19 合并为 `87e8775`：三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过，新增 `frontend/src/hooks/` 下 6 个模块与 2 个测试文件（新增 10 项），`App.tsx` 由 751 行降至 102 行；frontend 54 项与 E2E 4 项通过；远端与本地 `refactor/web-hooks` 分支已清理 |
 | M2 | 真实模型 | 待开发。替换固定回复实现，验证普通对话、超时和错误提示 |
 | M3 | LangGraph 工具调用 | 待开发。查询上海时间，验证实际工具调用和结果回传 |
 | M4 | SQLite 持久化 | 待开发。重启后历史可恢复，重复请求不重复入库 |
@@ -48,7 +48,7 @@
 
 **M1.10 端到端验收（2026-12-21）**　红灯证据：未修改 Vite 代理前运行 S1，Vite 日志显示 `/health` 代理到 `127.0.0.1:8000` 报 `ECONNREFUSED` 并返回 502，页面无法进入令牌页，用例失败。修改后 `./scripts/check.sh` 退出码 0：backend 47 项、cli 9 项、frontend 44 项测试通过，oxlint 0 warning、类型检查与生产构建通过；`npm --prefix frontend run test:e2e` 退出码 0：S1、S2、S3a、S3b 共 4 项通过（约 4 秒），覆盖错误令牌 401 与正确令牌进入、发送中占位与禁用、刷新后重新认证历史恰好 2 条且无浏览器存储残留、4001 字符触发 422 后重新编辑改短重发、路由拦截首次 POST 真实送达后返回 504 再重试命中幂等重放且重新登录后历史仍 2 条；用例全程无 `pageerror` 与非预期 `console.error`。PR #17 三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过后 squash 合并为 `cc856df`，远端与本地 `test/web-playwright` 分支已清理，`frontend/test-results`、`frontend/playwright-report` 与 `~/Library/Caches/ms-playwright`（含失败的 `chromium-1260`，379M）已删除。未覆盖：有头人工抽查、多会话切换与列表竞态编排。
 
-**前端 Hooks 重构验证（2026-12-21）**　测试先行红灯：新增 `chatState.test.ts` 与 `useHealthCheck.test.tsx` 后运行 Vitest，2 个测试文件因 `./chatState`、`./useHealthCheck` 模块不存在失败，既有 6 个文件 44 项通过。实现后 `./scripts/check.sh` 退出码 0：backend 47 项、cli 9 项、frontend 54 项（8 个文件）通过，oxlint 0 warning、类型检查与生产构建通过；`npm --prefix frontend run test:e2e` 4 项通过（约 4 秒），覆盖 S1～S3b 全部场景。`frontend/src/App.tsx` 由 751 行降至 102 行，状态与副作用迁移至 `frontend/src/hooks/`（`chatState.ts` 61 行、`useHealthCheck.ts` 42 行、`useConversationMessages.ts` 131 行、`useConversationList.ts` 275 行、`useMessageComposer.ts` 193 行、`useChatSession.ts` 210 行）；R-07、R-08、R-09 并发保护逻辑原样保留，`App.test.tsx` 21 项断言未修改全部通过。未覆盖：远端 CI（待 PR 验证）。已清理 `frontend/test-results` 与 `frontend/playwright-report`。
+**前端 Hooks 重构验证（2026-12-21）**　测试先行红灯：新增 `chatState.test.ts` 与 `useHealthCheck.test.tsx` 后运行 Vitest，2 个测试文件因 `./chatState`、`./useHealthCheck` 模块不存在失败，既有 6 个文件 44 项通过。实现后 `./scripts/check.sh` 退出码 0：backend 47 项、cli 9 项、frontend 54 项（8 个文件）通过，oxlint 0 warning、类型检查与生产构建通过；`npm --prefix frontend run test:e2e` 4 项通过（约 4 秒），覆盖 S1～S3b 全部场景。`frontend/src/App.tsx` 由 751 行降至 102 行，状态与副作用迁移至 `frontend/src/hooks/`（`chatState.ts` 61 行、`useHealthCheck.ts` 42 行、`useConversationMessages.ts` 131 行、`useConversationList.ts` 275 行、`useMessageComposer.ts` 193 行、`useChatSession.ts` 210 行）；R-07、R-08、R-09 并发保护逻辑原样保留，`App.test.tsx` 21 项断言未修改全部通过。三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过后 squash 合并为 `87e8775`，远端与本地 `refactor/web-hooks` 分支及临时 PR/CI 脚本已清理。未覆盖：有头人工抽查（界面未变更，E2E 已覆盖主流程）。已清理 `frontend/test-results` 与 `frontend/playwright-report`。
 
 **代码入口**　[CLI 命令](../cli/src/my_agent_cli/main.py) → [HTTP 客户端](../cli/src/my_agent_cli/client.py) → [路由](../backend/app/api/routes.py) → [对话服务](../backend/app/chat/service.py) → [会话存储](../backend/app/chat/store.py) 与 [回复生成器](../backend/app/agent/responder.py)；网页端入口为 [App](../frontend/src/App.tsx) 与 [会话编排 Hook](../frontend/src/hooks/useChatSession.ts)（其余 Hooks 位于 [hooks](../frontend/src/hooks/chatState.ts)）、[健康检查请求](../frontend/src/api/health.ts)、[统一请求封装](../frontend/src/api/http.ts)、[会话接口](../frontend/src/api/conversations.ts) 与 [消息接口](../frontend/src/api/messages.ts)。[应用工厂](../backend/app/main.py) 负责组装依赖。
 
@@ -110,3 +110,4 @@
 | 2026-12-21 | 实现 M1.10 轻量 Playwright 端到端验收 | 在 `test/web-playwright` 新增 `frontend/playwright.config.ts` 与 `frontend/tests/e2e/chat.spec.ts`（S1～S3b），Vite 代理支持 `MY_AGENT_API_PROXY_TARGET` 并排除 Vitest 扫描 E2E 目录，新增 `test:e2e` 脚本与 CI `E2E Checks`，更新 README。测试先行红灯：Vite 仍代理 8000 报 `ECONNREFUSED` 与 502。修复后 `./scripts/check.sh` 退出码 0（backend 47、cli 9、frontend 44 项），`npm --prefix frontend run test:e2e` 4 项通过（约 4 秒）；未覆盖远端 CI 与有头抽查 | 提交推送创建 PR，等待三项 CI 通过后 squash 合并、清理分支并同步文档，随后推进前端 Hooks 重构 |
 | 2026-12-21 | 提交并合并 PR #17（M1.10 轻量 Playwright 端到端验收） | 推送 `test/web-playwright` 并创建 PR #17；三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过后 squash 合并为 `cc856df`；已删除远端与本地 `test/web-playwright` 分支并同步 `main`；清理失败的 `chromium-1260` 浏览器缓存与测试报告临时产物 | 从最新 `main` 输出前端 Hooks 重构开工前审核文档，确认后创建分支实施 |
 | 2026-12-21 | 输出并确认前端 Hooks 重构审核方案，实现拆分 | 在 `refactor/web-hooks` 新增 `frontend/src/hooks/` 下 `chatState.ts`、`useHealthCheck.ts`、`useConversationMessages.ts`、`useConversationList.ts`、`useMessageComposer.ts`、`useChatSession.ts` 及 2 个测试文件（10 项），`App.tsx` 由 751 行降至 102 行；测试先行红灯：2 个新测试文件因模块缺失失败、既有 44 项通过。实现后 `./scripts/check.sh` 退出码 0（backend 47、cli 9、frontend 54 项），oxlint 0 warning、类型检查与构建通过；`npm --prefix frontend run test:e2e` 4 项通过（约 4 秒） | 提交推送创建 PR，等待三项 CI 通过后 squash 合并、清理分支并同步文档，随后输出 M2 真实模型开工前审核文档 |
+| 2026-12-21 | 提交并合并 PR #19（前端 Hooks 重构） | 推送 `refactor/web-hooks` 并创建 PR #19；三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过后 squash 合并为 `87e8775`；已删除远端与本地 `refactor/web-hooks` 分支并同步 `main`，清理临时 PR 与 CI 查询脚本 | 从最新 `main` 输出 M2 真实模型开工前审核文档，确认后创建分支实施 |
