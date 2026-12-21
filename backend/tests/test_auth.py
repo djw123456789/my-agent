@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import secrets
+import shutil
 from pathlib import Path
 
 import httpx
@@ -202,3 +204,42 @@ def test_settings_requires_strong_non_whitespace_access_token(
     with pytest.raises(ValidationError) as non_ascii_exc:
         Settings(_env_file=None, access_token=non_ascii_secret)  # type: ignore[arg-type]
     assert non_ascii_secret not in str(non_ascii_exc.value)
+
+
+def test_settings_rejects_verbatim_env_example_placeholder_token(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """验证原样复制 backend/.env.example 启动配置校验必失败，替换为合法随机令牌后成功。"""
+    env_example = Path(__file__).resolve().parents[1] / ".env.example"
+    target_env = tmp_path / ".env"
+    shutil.copyfile(env_example, target_env)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MY_AGENT_ACCESS_TOKEN", raising=False)
+    get_settings.cache_clear()
+
+    try:
+        with pytest.raises(ValidationError):
+            get_settings()
+
+        with pytest.raises(ValidationError):
+            Settings(
+                _env_file=None,
+                access_token="REPLACE-WITH-AT-LEAST-16-RANDOM-CHARS",  # type: ignore[arg-type]
+            )
+
+        valid_random_token = secrets.token_hex(24)
+        updated_content = re.sub(
+            r"^MY_AGENT_ACCESS_TOKEN=.*$",
+            f"MY_AGENT_ACCESS_TOKEN={valid_random_token}",
+            target_env.read_text(encoding="utf-8"),
+            flags=re.MULTILINE,
+        )
+        target_env.write_text(updated_content, encoding="utf-8")
+        get_settings.cache_clear()
+
+        loaded = get_settings()
+        assert loaded.access_token.get_secret_value() == valid_random_token
+    finally:
+        get_settings.cache_clear()

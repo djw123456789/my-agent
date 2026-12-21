@@ -15,6 +15,15 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
 MIN_ACCESS_TOKEN_CHARS = 16
+# 拒绝仓库公开配置样例及常见占位文本作为生产/本地访问令牌，防止未改 .env 直接暴露接口
+FORBIDDEN_PLACEHOLDER_TOKENS = frozenset(
+    {
+        "replace-with-at-least-16-random-chars",
+        "change-me-at-least-16-random-chars",
+        "your-personal-access-token",
+        "your-secret-access-token",
+    }
+)
 
 
 class Settings(BaseSettings):
@@ -46,7 +55,7 @@ class Settings(BaseSettings):
     @field_validator("access_token", mode="after")
     @classmethod
     def validate_access_token(cls, value: SecretStr) -> SecretStr:
-        """校验访问令牌长度不低于最小阈值，且仅由可见 ASCII 非空白字符组成（符合 HTTP 头规范）。"""
+        """校验访问令牌长度不低于最小阈值、仅由可见 ASCII 非空白字符组成，且非公开样例占位值。"""
         raw = value.get_secret_value()
         if (
             len(raw) < MIN_ACCESS_TOKEN_CHARS
@@ -56,6 +65,10 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"访问令牌长度至少为 {MIN_ACCESS_TOKEN_CHARS} 位，且仅能包含可见 ASCII 非空白字符"
             )
+        if raw.lower() in FORBIDDEN_PLACEHOLDER_TOKENS or (
+            raw.startswith("<") and raw.endswith(">")
+        ):
+            raise ValueError("访问令牌不能使用公开配置样例中的占位值，请生成高强度随机令牌")
         return value
 
     @field_validator("log_level", mode="before")

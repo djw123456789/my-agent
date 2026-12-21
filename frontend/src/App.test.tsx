@@ -404,6 +404,215 @@ describe('网页端聊天界面', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('发送 4001 字符返回 422 后可重新编辑，修改后使用新 client_message_id 发送', async () => {
+    const convA = conversation('conv_a', '终端联调', new Date().toISOString())
+    const overlongText = 'a'.repeat(4001)
+    const bodies: Record<string, unknown>[] = []
+    stubFetch((url, init) => {
+      if (url === '/health') {
+        return jsonResponse(healthOk)
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
+        return jsonResponse({ items: [convA] })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'GET') {
+        return jsonResponse({ conversation_id: 'conv_a', items: [] })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'POST') {
+        const body = parseBody(init)
+        bodies.push(body)
+        if (String(body.text).length > 4000) {
+          return jsonResponse(
+            {
+              error: {
+                code: 'INPUT_INVALID',
+                message: '请求参数不合法',
+                request_id: 'req_422_overlong',
+              },
+            },
+            422,
+          )
+        }
+        return jsonResponse({
+          request_id: 'req_send_fixed',
+          conversation_id: 'conv_a',
+          client_message_id: body.client_message_id,
+          replayed: false,
+          user_message: message('msg_u_fixed', 'user', String(body.text)),
+          reply: message('msg_a_fixed', 'assistant', '修改后发送成功'),
+        })
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+    const user = userEvent.setup()
+
+    render(<App />)
+    await login(user)
+    await screen.findByText('你好，有什么我能帮你的吗？')
+
+    const input = screen.getByLabelText('消息输入框')
+    await user.click(input)
+    await user.paste(overlongText)
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('[INPUT_INVALID]')
+    expect(alert).toHaveTextContent('req_422_overlong')
+    expect(screen.getByLabelText('消息输入框')).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: '重新编辑' }))
+
+    const restoredInput = screen.getByLabelText('消息输入框')
+    expect(restoredInput).not.toBeDisabled()
+    expect(restoredInput).toHaveValue(overlongText)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    await user.clear(restoredInput)
+    await user.type(restoredInput, '缩短后的合法消息')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+
+    await screen.findByText('修改后发送成功')
+    expect(bodies).toHaveLength(2)
+    expect(bodies[0].text).toBe(overlongText)
+    expect(bodies[1].text).toBe('缩短后的合法消息')
+    expect(String(bodies[1].client_message_id)).toMatch(/^web_[0-9a-f]{32}$/)
+    expect(bodies[1].client_message_id).not.toBe(bodies[0].client_message_id)
+  })
+
+  it('重新编辑后未修改文本直接重发时复用原 client_message_id', async () => {
+    const convA = conversation('conv_a', '终端联调', new Date().toISOString())
+    const bodies: Record<string, unknown>[] = []
+    stubFetch((url, init) => {
+      if (url === '/health') {
+        return jsonResponse(healthOk)
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
+        return jsonResponse({ items: [convA] })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'GET') {
+        return jsonResponse({ conversation_id: 'conv_a', items: [] })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'POST') {
+        const body = parseBody(init)
+        bodies.push(body)
+        if (bodies.length === 1) {
+          return jsonResponse(
+            {
+              error: {
+                code: 'REPLY_TIMEOUT',
+                message: '助手响应超时，请稍后重试',
+                request_id: 'req_timeout_edit',
+              },
+            },
+            504,
+          )
+        }
+        return jsonResponse({
+          request_id: 'req_replay_edit',
+          conversation_id: 'conv_a',
+          client_message_id: body.client_message_id,
+          replayed: true,
+          user_message: message('msg_u1', 'user', String(body.text)),
+          reply: message('msg_a1', 'assistant', '原文重发幂等回复'),
+        })
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+    const user = userEvent.setup()
+
+    render(<App />)
+    await login(user)
+    await screen.findByText('你好，有什么我能帮你的吗？')
+
+    await user.type(screen.getByLabelText('消息输入框'), '原文未改动消息')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+    await screen.findByRole('alert')
+
+    await user.click(screen.getByRole('button', { name: '重新编辑' }))
+    const restoredInput = screen.getByLabelText('消息输入框')
+    expect(restoredInput).not.toBeDisabled()
+    expect(restoredInput).toHaveValue('原文未改动消息')
+
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+
+    await screen.findByText('原文重发幂等回复')
+    expect(bodies).toHaveLength(2)
+    expect(bodies[1].text).toBe('原文未改动消息')
+    expect(bodies[1].client_message_id).toBe(bodies[0].client_message_id)
+
+    await user.type(screen.getByLabelText('消息输入框'), '原文未改动消息')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+    await vi.waitFor(() => {
+      expect(bodies).toHaveLength(3)
+    })
+    expect(bodies[2].client_message_id).not.toBe(bodies[0].client_message_id)
+  })
+
+  it('发送失败后点击放弃可清除失败状态并用新 client_message_id 发送消息', async () => {
+    const convA = conversation('conv_a', '终端联调', new Date().toISOString())
+    const bodies: Record<string, unknown>[] = []
+    stubFetch((url, init) => {
+      if (url === '/health') {
+        return jsonResponse(healthOk)
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
+        return jsonResponse({ items: [convA] })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'GET') {
+        return jsonResponse({ conversation_id: 'conv_a', items: [] })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'POST') {
+        const body = parseBody(init)
+        bodies.push(body)
+        if (bodies.length === 1) {
+          return jsonResponse(
+            {
+              error: {
+                code: 'INPUT_INVALID',
+                message: '请求参数不合法',
+                request_id: 'req_422_discard',
+              },
+            },
+            422,
+          )
+        }
+        return jsonResponse({
+          request_id: 'req_after_discard',
+          conversation_id: 'conv_a',
+          client_message_id: body.client_message_id,
+          replayed: false,
+          user_message: message('msg_u2', 'user', String(body.text)),
+          reply: message('msg_a2', 'assistant', '放弃后发送成功'),
+        })
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+    const user = userEvent.setup()
+
+    render(<App />)
+    await login(user)
+    await screen.findByText('你好，有什么我能帮你的吗？')
+
+    await user.type(screen.getByLabelText('消息输入框'), '准备放弃的失败消息')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+    await screen.findByRole('alert')
+
+    await user.click(screen.getByRole('button', { name: '放弃' }))
+
+    const unlockedInput = screen.getByLabelText('消息输入框')
+    expect(unlockedInput).not.toBeDisabled()
+    expect(unlockedInput).toHaveValue('')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText('准备放弃的失败消息')).not.toBeInTheDocument()
+
+    await user.type(unlockedInput, '准备放弃的失败消息')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+
+    await screen.findByText('放弃后发送成功')
+    expect(bodies).toHaveLength(2)
+    expect(bodies[1].client_message_id).not.toBe(bodies[0].client_message_id)
+  })
+
   it('切换会话后迟到回复按原会话更新，不串入当前会话', async () => {
     const convA = conversation('conv_a', '终端联调', new Date().toISOString())
     const convB = conversation('conv_b', '网页会话', new Date().toISOString())
@@ -471,6 +680,102 @@ describe('网页端聊天界面', () => {
     await user.click(screen.getByRole('button', { name: '终端联调' }))
     await screen.findByText('A 私有回复')
     expect(screen.queryByText('B 历史回复')).not.toBeInTheDocument()
+  })
+
+  it('发送中切到其他会话再切回，延迟返回的旧历史不会覆盖新回复且无重复', async () => {
+    const convA = conversation('conv_a', '终端联调', new Date().toISOString())
+    const convB = conversation('conv_b', '网页会话', new Date().toISOString())
+    const oldHistoryA = [message('msg_a_old', 'assistant', 'A 初始历史回复')]
+    const historyB = [message('msg_b_1', 'assistant', 'B 历史回复')]
+    const pendingSend = deferredResponse()
+    const delayedHistoryA = deferredResponse()
+    let historyACalls = 0
+    let sentBody: Record<string, unknown> | null = null
+
+    stubFetch((url, init) => {
+      if (url === '/health') {
+        return jsonResponse(healthOk)
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
+        return jsonResponse({ items: [convA, convB] })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'GET') {
+        historyACalls += 1
+        if (historyACalls === 1) {
+          return jsonResponse({ conversation_id: 'conv_a', items: oldHistoryA })
+        }
+        if (historyACalls === 2) {
+          return delayedHistoryA.promise
+        }
+        return jsonResponse({
+          conversation_id: 'conv_a',
+          items: [
+            ...oldHistoryA,
+            message('msg_a_new_user', 'user', 'A 待发提问'),
+            message('msg_a_new_reply', 'assistant', 'A 新到回复'),
+          ],
+        })
+      }
+      if (url === '/api/conversations/conv_b/messages' && requestMethod(init) === 'GET') {
+        return jsonResponse({ conversation_id: 'conv_b', items: historyB })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'POST') {
+        sentBody = parseBody(init)
+        return pendingSend.promise
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+    const user = userEvent.setup()
+
+    render(<App />)
+    await login(user)
+    await screen.findByText('A 初始历史回复')
+
+    await user.type(screen.getByLabelText('消息输入框'), 'A 待发提问')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+    await screen.findByText('正在思考…')
+
+    await user.click(screen.getByRole('button', { name: '网页会话' }))
+    await screen.findByText('B 历史回复')
+
+    await user.click(screen.getByRole('button', { name: '终端联调' }))
+    expect(historyACalls).toBe(2)
+
+    await act(async () => {
+      pendingSend.resolve(
+        jsonResponse({
+          request_id: 'req_send_race',
+          conversation_id: 'conv_a',
+          client_message_id: sentBody?.client_message_id,
+          replayed: false,
+          user_message: message('msg_a_new_user', 'user', 'A 待发提问'),
+          reply: message('msg_a_new_reply', 'assistant', 'A 新到回复'),
+        }),
+      )
+    })
+    await screen.findByText('A 新到回复')
+
+    await act(async () => {
+      delayedHistoryA.resolve(
+        jsonResponse({
+          conversation_id: 'conv_a',
+          items: oldHistoryA,
+        }),
+      )
+    })
+
+    const list = screen.getByRole('list', { name: '消息记录' })
+    const items = within(list).getAllByRole('listitem')
+    expect(items).toHaveLength(3)
+    expect(items[0]).toHaveTextContent('A 初始历史回复')
+    expect(items[1]).toHaveTextContent('A 待发提问')
+    expect(items[2]).toHaveTextContent('A 新到回复')
+
+    await user.click(screen.getByRole('button', { name: '网页会话' }))
+    await screen.findByText('B 历史回复')
+    await user.click(screen.getByRole('button', { name: '终端联调' }))
+    await screen.findByText('A 新到回复')
+    expect(within(screen.getByRole('list', { name: '消息记录' })).getAllByRole('listitem')).toHaveLength(3)
   })
 
   it('消息历史加载失败时展示错误并可重试加载', async () => {
@@ -630,6 +935,129 @@ describe('网页端聊天界面', () => {
         ([input]) => requestUrl(input) === '/api/conversations/conv_new/messages',
       ),
     ).toBe(false)
+  })
+
+  it('刷新会话列表请求延迟返回时不会覆盖期间新建并选中的会话', async () => {
+    const convA = conversation('conv_a', '终端联调', new Date().toISOString())
+    const created = conversation('conv_new', '新建会话', new Date().toISOString())
+    const delayedRefresh = deferredResponse()
+    let listCalls = 0
+
+    stubFetch((url, init) => {
+      if (url === '/health') {
+        return jsonResponse(healthOk)
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
+        listCalls += 1
+        if (listCalls === 1) {
+          return jsonResponse({ items: [convA] })
+        }
+        return delayedRefresh.promise
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'POST') {
+        return jsonResponse(created, 201)
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'GET') {
+        return jsonResponse({
+          conversation_id: 'conv_a',
+          items: [message('msg_a1', 'assistant', '旧会话回复')],
+        })
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+    const user = userEvent.setup()
+
+    render(<App />)
+    await login(user)
+    await screen.findByText('旧会话回复')
+
+    await user.click(screen.getByRole('button', { name: '刷新会话' }))
+    expect(listCalls).toBe(2)
+
+    await user.click(screen.getByRole('button', { name: '开启新对话' }))
+    await screen.findByText('你好，有什么我能帮你的吗？')
+    expect(screen.getByRole('button', { name: '新建会话' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+
+    await act(async () => {
+      delayedRefresh.resolve(jsonResponse({ items: [convA] }))
+    })
+
+    expect(screen.getByRole('button', { name: '新建会话' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(screen.getByRole('button', { name: '终端联调' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+    expect(screen.getByText('你好，有什么我能帮你的吗？')).toBeInTheDocument()
+  })
+
+  it('发送消息触发后台同步列表延迟返回时不会丢失期间新建的会话', async () => {
+    const convA = conversation('conv_a', '终端联调', new Date().toISOString())
+    const created = conversation('conv_new', '后台同步期间新建', new Date().toISOString())
+    const delayedSync = deferredResponse()
+    let listCalls = 0
+
+    stubFetch((url, init) => {
+      if (url === '/health') {
+        return jsonResponse(healthOk)
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'GET') {
+        listCalls += 1
+        if (listCalls === 1) {
+          return jsonResponse({ items: [convA] })
+        }
+        return delayedSync.promise
+      }
+      if (url === '/api/conversations' && requestMethod(init) === 'POST') {
+        return jsonResponse(created, 201)
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'GET') {
+        return jsonResponse({ conversation_id: 'conv_a', items: [] })
+      }
+      if (url === '/api/conversations/conv_a/messages' && requestMethod(init) === 'POST') {
+        const body = parseBody(init)
+        return jsonResponse({
+          request_id: 'req_sync_race',
+          conversation_id: 'conv_a',
+          client_message_id: body.client_message_id,
+          replayed: false,
+          user_message: message('msg_u1', 'user', String(body.text)),
+          reply: message('msg_a1', 'assistant', 'A 回复'),
+        })
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+    const user = userEvent.setup()
+
+    render(<App />)
+    await login(user)
+    await screen.findByText('你好，有什么我能帮你的吗？')
+
+    await user.type(screen.getByLabelText('消息输入框'), '触发后台同步')
+    await user.click(screen.getByRole('button', { name: '发送消息' }))
+    await screen.findByText('A 回复')
+    expect(listCalls).toBe(2)
+
+    await user.click(screen.getByRole('button', { name: '开启新对话' }))
+    expect(screen.getByRole('button', { name: '后台同步期间新建' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+
+    await act(async () => {
+      delayedSync.resolve(jsonResponse({ items: [convA] }))
+    })
+
+    expect(screen.getByRole('button', { name: '后台同步期间新建' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(screen.getByRole('button', { name: '终端联调' })).toBeInTheDocument()
   })
 
   it('退出令牌后清空工作区并回到输入页', async () => {

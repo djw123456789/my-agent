@@ -21,6 +21,36 @@ interface HistoryEntry {
   error: string | null
 }
 
+/** 记录从失败态退回编辑时的原始消息文本与幂等 ID，用于判断重发时是否复用 ID。 */
+interface RetrySeed {
+  clientMessageId: string
+  text: string
+}
+
+/** 记录本页已创建会话的递增序号，用于防止在此之前发出的旧列表快照覆盖新会话。 */
+interface CreatedConversationEntry {
+  seq: number
+  conversation: Conversation
+}
+
+const NEW_CONVERSATION_DRAFT_KEY = '__new__'
+
+/**
+ * 合并服务端返回的消息历史与本地已确认的新消息。
+ *
+ * 当较早发起的历史拉取晚于新消息发送响应返回时，以服务端历史顺序为前缀，
+ * 追加尚未包含在该快照中的本地已确认消息并按 `message_id` 去重。
+ */
+function mergeConversationMessages(existing: Message[], fetched: Message[]): Message[] {
+  if (existing.length === 0) {
+    return fetched
+  }
+  const fetchedIds = new Set(fetched.map((item) => item.message_id))
+  const localNewer = existing.filter((item) => !fetchedIds.has(item.message_id))
+  return localNewer.length > 0 ? [...fetched, ...localNewer] : fetched
+}
+
+/** 网页端根组件，串联健康检查、内存令牌门禁、会话侧栏与消息收发。 */
 export default function App() {
   const [healthState, setHealthState] = useState<HealthState>({ kind: 'loading' })
   const [healthAttempt, setHealthAttempt] = useState(0)
@@ -37,15 +67,21 @@ export default function App() {
   const [listError, setListError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
-  const [draft, setDraft] = useState('')
+  const [draftsByConversation, setDraftsByConversation] = useState<Record<string, string>>({})
 
   const [messagesByConversation, setMessagesByConversation] = useState<Record<string, Message[]>>({})
   const [historyStates, setHistoryStates] = useState<Record<string, HistoryEntry>>({})
   const [sendStates, setSendStates] = useState<Record<string, PendingSend>>({})
+  const [retrySeeds, setRetrySeeds] = useState<Record<string, RetrySeed>>({})
 
   const listControllerRef = useRef<AbortController | null>(null)
+  const listRequestSeqRef = useRef(0)
+  const appliedListRequestSeqRef = useRef(0)
+  const conversationCreateSeqRef = useRef(0)
+  const createdConversationsRef = useRef<CreatedConversationEntry[]>([])
   const historyControllersRef = useRef<Record<string, AbortController>>({})
   const sendControllersRef = useRef<Record<string, AbortController>>({})
+  const messageMutationSeqRef = useRef<Record<string, number>>({})
 
   useEffect(() => {
     const controller = new AbortController()
@@ -83,10 +119,15 @@ export default function App() {
   const resetSessionState = () => {
     listControllerRef.current?.abort()
     listControllerRef.current = null
+    listRequestSeqRef.current = 0
+    appliedListRequestSeqRef.current = 0
+    conversationCreateSeqRef.current = 0
+    createdConversationsRef.current = []
     Object.values(historyControllersRef.current).forEach((controller) => controller.abort())
     historyControllersRef.current = {}
     Object.values(sendControllersRef.current).forEach((controller) => controller.abort())
     sendControllersRef.current = {}
+    messageMutationSeqRef.current = {}
 
     tokenRef.current = null
     selectedIdRef.current = null
@@ -97,10 +138,31 @@ export default function App() {
     setListError(null)
     setCreating(false)
     setCreateError(null)
-    setDraft('')
+    setDraftsByConversation({})
     setMessagesByConversation({})
     setHistoryStates({})
     setSendStates({})
+    setRetrySeeds({})
+  }
+
+  /** 按当前选中会话或空白新会话键更新输入框草稿，保持会话间草稿隔离。 */
+  const setConversationDraft = (conversationKey: string, value: string) => {
+    setDraftsByConversation((prev) => ({
+      ...prev,
+      [conversationKey]: value,
+    }))
+  }
+
+  /** 清除指定会话已消费或已放弃的重试种子，避免后续普通消息误复用旧 ID。 */
+  const clearRetrySeed = (conversationId: string) => {
+    setRetrySeeds((prev) => {
+      if (!(conversationId in prev)) {
+        return prev
+      }
+      const next = { ...prev }
+      delete next[conversationId]
+      return next
+    })
   }
 
   const handleUnauthorized = (error: ApiError) => {
@@ -108,6 +170,7 @@ export default function App() {
     setTokenError(`登录状态已失效：${formatApiError(error)}。请重新输入令牌。`)
   }
 
+  /** 拉取指定会话的消息历史，并与在途已确认的新消息做去重合并以防旧快照回滚新回复。 */
   const loadHistory = async (conversationId: string, tokenValue: string) => {
     if (tokenRef.current !== tokenValue) {
       return
@@ -115,6 +178,7 @@ export default function App() {
     historyControllersRef.current[conversationId]?.abort()
     const controller = new AbortController()
     historyControllersRef.current[conversationId] = controller
+    const startMutationSeq = messageMutationSeqRef.current[conversationId] ?? 0
     setHistoryStates((prev) => ({
       ...prev,
       [conversationId]: { status: 'loading', error: null },
@@ -122,20 +186,34 @@ export default function App() {
 
     try {
       const items = await listMessages(conversationId, tokenValue, controller.signal)
-      if (controller.signal.aborted || tokenRef.current !== tokenValue) {
+      if (
+        controller.signal.aborted ||
+        historyControllersRef.current[conversationId] !== controller ||
+        tokenRef.current !== tokenValue
+      ) {
         return
       }
-      setMessagesByConversation((prev) => ({ ...prev, [conversationId]: items }))
+      setMessagesByConversation((prev) => ({
+        ...prev,
+        [conversationId]: mergeConversationMessages(prev[conversationId] ?? [], items),
+      }))
       setHistoryStates((prev) => ({
         ...prev,
         [conversationId]: { status: 'success', error: null },
       }))
     } catch (error) {
-      if (controller.signal.aborted || tokenRef.current !== tokenValue) {
+      if (
+        controller.signal.aborted ||
+        historyControllersRef.current[conversationId] !== controller ||
+        tokenRef.current !== tokenValue
+      ) {
         return
       }
       if (error instanceof ApiError && error.status === 401) {
         handleUnauthorized(error)
+        return
+      }
+      if ((messageMutationSeqRef.current[conversationId] ?? 0) > startMutationSeq) {
         return
       }
       setHistoryStates((prev) => ({
@@ -152,24 +230,84 @@ export default function App() {
     }
   }
 
+  /** 将服务端列表快照与该请求发起后本地新建的会话合并，防止迟到的旧列表覆盖新会话。 */
+  const mergeConversationSnapshot = (
+    fetched: Conversation[],
+    fetchStartCreateSeq: number,
+  ): Conversation[] => {
+    const fetchedIds = new Set(fetched.map((item) => item.conversation_id))
+    const newerCreated = createdConversationsRef.current
+      .filter(
+        (entry) =>
+          entry.seq > fetchStartCreateSeq &&
+          !fetchedIds.has(entry.conversation.conversation_id),
+      )
+      .map((entry) => entry.conversation)
+    return newerCreated.length > 0 ? [...newerCreated, ...fetched] : fetched
+  }
+
+  /** 登记本页新建会话并立即切换选中，同时写入递增创建序号供并发列表请求对账。 */
+  const registerCreatedConversation = (created: Conversation) => {
+    const seq = ++conversationCreateSeqRef.current
+    createdConversationsRef.current = [
+      { seq, conversation: created },
+      ...createdConversationsRef.current.filter(
+        (entry) => entry.conversation.conversation_id !== created.conversation_id,
+      ),
+    ]
+    setConversations((prev) => [
+      created,
+      ...prev.filter((item) => item.conversation_id !== created.conversation_id),
+    ])
+    selectedIdRef.current = created.conversation_id
+    setSelectedId(created.conversation_id)
+    setListStatus('success')
+    setListError(null)
+    setMessagesByConversation((prev) => ({ ...prev, [created.conversation_id]: [] }))
+    setHistoryStates((prev) => ({
+      ...prev,
+      [created.conversation_id]: { status: 'success', error: null },
+    }))
+  }
+
+  /** 后台静默同步会话列表（如发送消息更新标题与活动排序后），保留期间新建会话。 */
   const syncConversations = async (tokenValue: string) => {
     if (tokenRef.current !== tokenValue) {
       return
     }
+    listControllerRef.current?.abort()
+    const controller = new AbortController()
+    listControllerRef.current = controller
+    const requestSeq = ++listRequestSeqRef.current
+    const fetchStartCreateSeq = conversationCreateSeqRef.current
     try {
-      const items = await listConversations(tokenValue)
-      if (tokenRef.current !== tokenValue) {
+      const items = await listConversations(tokenValue, controller.signal)
+      if (
+        controller.signal.aborted ||
+        listControllerRef.current !== controller ||
+        requestSeq < appliedListRequestSeqRef.current ||
+        tokenRef.current !== tokenValue
+      ) {
         return
       }
-      setConversations(items)
+      appliedListRequestSeqRef.current = requestSeq
+      setConversations(mergeConversationSnapshot(items, fetchStartCreateSeq))
       setListStatus('success')
       setListError(null)
     } catch (error) {
-      if (tokenRef.current !== tokenValue) {
+      if (
+        controller.signal.aborted ||
+        listControllerRef.current !== controller ||
+        tokenRef.current !== tokenValue
+      ) {
         return
       }
       if (error instanceof ApiError && error.status === 401) {
         handleUnauthorized(error)
+      }
+    } finally {
+      if (listControllerRef.current === controller) {
+        listControllerRef.current = null
       }
     }
   }
@@ -201,6 +339,8 @@ export default function App() {
       if (controller.signal.aborted || tokenRef.current !== tokenValue) {
         return
       }
+      messageMutationSeqRef.current[conversationId] =
+        (messageMutationSeqRef.current[conversationId] ?? 0) + 1
       setSendStates((prev) => {
         if (!(conversationId in prev)) {
           return prev
@@ -264,10 +404,16 @@ export default function App() {
       setListStatus('success')
       setListError(null)
       setCreateError(null)
-      setDraft('')
+      setDraftsByConversation({})
       setMessagesByConversation({})
       setHistoryStates({})
       setSendStates({})
+      setRetrySeeds({})
+      listRequestSeqRef.current = 0
+      appliedListRequestSeqRef.current = 0
+      conversationCreateSeqRef.current = 0
+      createdConversationsRef.current = []
+      messageMutationSeqRef.current = {}
       const firstId = items[0]?.conversation_id ?? null
       selectedIdRef.current = firstId
       setSelectedId(firstId)
@@ -281,6 +427,7 @@ export default function App() {
     }
   }
 
+  /** 手动刷新会话列表，合并刷新期间新建的会话并保持有效选中项不被旧快照回退。 */
   const handleRefresh = async () => {
     const tokenValue = tokenRef.current
     if (!tokenValue) {
@@ -289,32 +436,44 @@ export default function App() {
     listControllerRef.current?.abort()
     const controller = new AbortController()
     listControllerRef.current = controller
+    const requestSeq = ++listRequestSeqRef.current
+    const fetchStartCreateSeq = conversationCreateSeqRef.current
     setListStatus('loading')
     setListError(null)
 
     try {
       const items = await listConversations(tokenValue, controller.signal)
-      if (controller.signal.aborted || tokenRef.current !== tokenValue) {
+      if (
+        controller.signal.aborted ||
+        listControllerRef.current !== controller ||
+        requestSeq < appliedListRequestSeqRef.current ||
+        tokenRef.current !== tokenValue
+      ) {
         return
       }
-      setConversations(items)
+      appliedListRequestSeqRef.current = requestSeq
+      const mergedItems = mergeConversationSnapshot(items, fetchStartCreateSeq)
+      setConversations(mergedItems)
       setListStatus('success')
       setListError(null)
       const current = selectedIdRef.current
       const next =
-        current && items.some((item) => item.conversation_id === current)
+        current && mergedItems.some((item) => item.conversation_id === current)
           ? current
-          : (items[0]?.conversation_id ?? null)
+          : (mergedItems[0]?.conversation_id ?? null)
       if (next !== current) {
         selectedIdRef.current = next
         setSelectedId(next)
-        setDraft('')
         if (next) {
           void loadHistory(next, tokenValue)
         }
       }
     } catch (error) {
-      if (controller.signal.aborted || tokenRef.current !== tokenValue) {
+      if (
+        controller.signal.aborted ||
+        listControllerRef.current !== controller ||
+        tokenRef.current !== tokenValue
+      ) {
         return
       }
       if (error instanceof ApiError && error.status === 401) {
@@ -337,7 +496,6 @@ export default function App() {
     }
     selectedIdRef.current = conversationId
     setSelectedId(conversationId)
-    setDraft('')
     setCreateError(null)
     void loadHistory(conversationId, tokenValue)
   }
@@ -354,20 +512,8 @@ export default function App() {
       if (tokenRef.current !== tokenValue) {
         return
       }
-      setConversations((prev) => [
-        created,
-        ...prev.filter((item) => item.conversation_id !== created.conversation_id),
-      ])
-      selectedIdRef.current = created.conversation_id
-      setSelectedId(created.conversation_id)
-      setListStatus('success')
-      setListError(null)
-      setMessagesByConversation((prev) => ({ ...prev, [created.conversation_id]: [] }))
-      setHistoryStates((prev) => ({
-        ...prev,
-        [created.conversation_id]: { status: 'success', error: null },
-      }))
-      setDraft('')
+      registerCreatedConversation(created)
+      setConversationDraft(created.conversation_id, '')
     } catch (error) {
       if (tokenRef.current !== tokenValue) {
         return
@@ -382,44 +528,38 @@ export default function App() {
     }
   }
 
+  /** 提交当前草稿：若来自重新编辑且文本未变则复用原 client_message_id，修改后使用新 ID。 */
   const handleSubmitDraft = () => {
     const tokenValue = tokenRef.current
-    const text = draft.trim()
+    const activeId = selectedIdRef.current
+    const draftKey = activeId ?? NEW_CONVERSATION_DRAFT_KEY
+    const text = (draftsByConversation[draftKey] ?? '').trim()
     if (!tokenValue || !text || creating) {
       return
     }
-    const activeId = selectedIdRef.current
     if (activeId) {
       if (sendStates[activeId]) {
         return
       }
-      setDraft('')
-      void submitMessage(activeId, text, newClientMessageId(), tokenValue)
+      const seed = retrySeeds[activeId]
+      const clientMessageId =
+        seed && seed.text === text ? seed.clientMessageId : newClientMessageId()
+      setConversationDraft(activeId, '')
+      clearRetrySeed(activeId)
+      void submitMessage(activeId, text, clientMessageId, tokenValue)
       return
     }
 
     setCreating(true)
     setCreateError(null)
-    setDraft('')
+    setConversationDraft(NEW_CONVERSATION_DRAFT_KEY, '')
     void (async () => {
       try {
         const created = await createConversation(tokenValue)
         if (tokenRef.current !== tokenValue) {
           return
         }
-        setConversations((prev) => [
-          created,
-          ...prev.filter((item) => item.conversation_id !== created.conversation_id),
-        ])
-        selectedIdRef.current = created.conversation_id
-        setSelectedId(created.conversation_id)
-        setListStatus('success')
-        setListError(null)
-        setMessagesByConversation((prev) => ({ ...prev, [created.conversation_id]: [] }))
-        setHistoryStates((prev) => ({
-          ...prev,
-          [created.conversation_id]: { status: 'success', error: null },
-        }))
+        registerCreatedConversation(created)
         void submitMessage(created.conversation_id, text, newClientMessageId(), tokenValue)
       } catch (error) {
         if (tokenRef.current !== tokenValue) {
@@ -429,7 +569,7 @@ export default function App() {
           handleUnauthorized(error)
           return
         }
-        setDraft(text)
+        setConversationDraft(NEW_CONVERSATION_DRAFT_KEY, text)
         setCreateError(formatApiError(error, '创建会话失败，请稍后重试。'))
       } finally {
         setCreating(false)
@@ -437,6 +577,7 @@ export default function App() {
     })()
   }
 
+  /** 原地重试当前失败消息，保持原文与原 client_message_id 以命中后端幂等语义。 */
   const handleRetrySend = () => {
     const tokenValue = tokenRef.current
     const conversationId = selectedIdRef.current
@@ -445,8 +586,53 @@ export default function App() {
     }
     const pending = sendStates[conversationId]
     if (pending?.status === 'error') {
+      clearRetrySeed(conversationId)
       void submitMessage(conversationId, pending.text, pending.clientMessageId, tokenValue)
     }
+  }
+
+  /** 将失败消息退回输入框允许修改，并记录原始文本与 ID 供后续重发比对。 */
+  const handleEditFailedSend = () => {
+    const conversationId = selectedIdRef.current
+    if (!conversationId) {
+      return
+    }
+    const pending = sendStates[conversationId]
+    if (pending?.status !== 'error') {
+      return
+    }
+    setConversationDraft(conversationId, pending.text)
+    setRetrySeeds((prev) => ({
+      ...prev,
+      [conversationId]: {
+        clientMessageId: pending.clientMessageId,
+        text: pending.text,
+      },
+    }))
+    setSendStates((prev) => {
+      const next = { ...prev }
+      delete next[conversationId]
+      return next
+    })
+  }
+
+  /** 放弃当前失败消息，清除失败阻塞态与重试种子并解锁输入框。 */
+  const handleDiscardFailedSend = () => {
+    const conversationId = selectedIdRef.current
+    if (!conversationId) {
+      return
+    }
+    const pending = sendStates[conversationId]
+    if (pending?.status !== 'error') {
+      return
+    }
+    setConversationDraft(conversationId, '')
+    clearRetrySeed(conversationId)
+    setSendStates((prev) => {
+      const next = { ...prev }
+      delete next[conversationId]
+      return next
+    })
   }
 
   const handleRetryHistory = () => {
@@ -508,6 +694,8 @@ export default function App() {
   const activeMessages = selectedId ? (messagesByConversation[selectedId] ?? []) : []
   const historyEntry = selectedId ? historyStates[selectedId] : undefined
   const activePending = selectedId ? (sendStates[selectedId] ?? null) : null
+  const activeDraftKey = selectedId ?? NEW_CONVERSATION_DRAFT_KEY
+  const activeDraft = draftsByConversation[activeDraftKey] ?? ''
 
   const healthStatus: HealthStatus =
     healthState.kind === 'loading'
@@ -545,12 +733,16 @@ export default function App() {
         historyStatus={historyEntry?.status ?? 'idle'}
         historyError={historyEntry?.error ?? null}
         pending={activePending}
-        draft={draft}
+        draft={activeDraft}
         creating={creating}
         createError={createError}
-        onDraftChange={setDraft}
+        onDraftChange={(value) => {
+          setConversationDraft(selectedIdRef.current ?? NEW_CONVERSATION_DRAFT_KEY, value)
+        }}
         onSubmitDraft={handleSubmitDraft}
         onRetrySend={handleRetrySend}
+        onEditFailedSend={handleEditFailedSend}
+        onDiscardFailedSend={handleDiscardFailedSend}
         onRetryHistory={handleRetryHistory}
       />
     </div>

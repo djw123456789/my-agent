@@ -18,9 +18,12 @@ interface ChatPanelProps {
   onDraftChange: (value: string) => void
   onSubmitDraft: () => void
   onRetrySend: () => void
+  onEditFailedSend: () => void
+  onDiscardFailedSend: () => void
   onRetryHistory: () => void
 }
 
+/** 渲染右侧聊天主面板，协调历史加载态、空态、消息流与底部输入区。 */
 export function ChatPanel({
   conversation,
   messages,
@@ -33,6 +36,8 @@ export function ChatPanel({
   onDraftChange,
   onSubmitDraft,
   onRetrySend,
+  onEditFailedSend,
+  onDiscardFailedSend,
   onRetryHistory,
 }: ChatPanelProps) {
   const composerDisabled = creating || pending !== null
@@ -44,7 +49,9 @@ export function ChatPanel({
         </p>
       )}
       {pending?.status === 'error' && (
-        <p className="composer-note">上一条消息发送失败，请点击对话中的“重试发送”。</p>
+        <p className="composer-note">
+          上一条消息发送失败，可点击“重试发送”、“重新编辑”或“放弃”。
+        </p>
       )}
       <MessageComposer
         value={draft}
@@ -93,7 +100,13 @@ export function ChatPanel({
               <p className="chat-empty-hint">输入消息开始与 My Agent 对话</p>
             </div>
           ) : (
-            <MessageList messages={messages} pending={pending} onRetrySend={onRetrySend} />
+            <MessageList
+              messages={messages}
+              pending={pending}
+              onRetrySend={onRetrySend}
+              onEditFailedSend={onEditFailedSend}
+              onDiscardFailedSend={onDiscardFailedSend}
+            />
           )}
           {composer}
         </div>
