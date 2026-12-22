@@ -217,6 +217,8 @@ def test_settings_rejects_verbatim_env_example_placeholder_token(
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("MY_AGENT_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("MY_AGENT_LLM_API_KEY", raising=False)
+    monkeypatch.delenv("MY_AGENT_RESPONDER_MODE", raising=False)
     get_settings.cache_clear()
 
     try:
@@ -227,6 +229,7 @@ def test_settings_rejects_verbatim_env_example_placeholder_token(
             Settings(
                 _env_file=None,
                 access_token="REPLACE-WITH-AT-LEAST-16-RANDOM-CHARS",  # type: ignore[arg-type]
+                responder_mode="fixed",
             )
 
         valid_random_token = secrets.token_hex(24)
@@ -239,7 +242,23 @@ def test_settings_rejects_verbatim_env_example_placeholder_token(
         target_env.write_text(updated_content, encoding="utf-8")
         get_settings.cache_clear()
 
+        # 仅替换访问令牌但保留 .env.example 中的模型密钥占位值时，llm 默认模式仍应拒绝启动
+        with pytest.raises(ValidationError):
+            get_settings()
+
+        valid_llm_key = f"sk-{secrets.token_hex(16)}"
+        updated_content = re.sub(
+            r"^MY_AGENT_LLM_API_KEY=.*$",
+            f"MY_AGENT_LLM_API_KEY={valid_llm_key}",
+            updated_content,
+            flags=re.MULTILINE,
+        )
+        target_env.write_text(updated_content, encoding="utf-8")
+        get_settings.cache_clear()
+
         loaded = get_settings()
         assert loaded.access_token.get_secret_value() == valid_random_token
+        assert loaded.llm_api_key is not None
+        assert loaded.llm_api_key.get_secret_value() == valid_llm_key
     finally:
         get_settings.cache_clear()

@@ -43,6 +43,7 @@ export default defineConfig({
       url: `${backendUrl}/health`,
       env: {
         MY_AGENT_ACCESS_TOKEN: E2E_ACCESS_TOKEN,
+        MY_AGENT_RESPONDER_MODE: 'fixed',
         MY_AGENT_MAX_INPUT_CHARS: '4000',
         MY_AGENT_REPLY_TIMEOUT_SECONDS: '30',
         MY_AGENT_FIXED_REPLY_DELAY_SECONDS: '0',
