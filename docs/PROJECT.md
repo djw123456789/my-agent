@@ -1,15 +1,15 @@
 # My Agent 开发进度与 AI 交接
 
-**最后更新 2026-12-21（北京时间） · 前端 Hooks 重构已通过 PR #19 合并为 `87e8775`，三项 CI 与本地验证通过；下一步推进 M2 真实模型。**
+**最后更新 2026-12-22（北京时间） · M2 真实模型接入已完成全量自动化门禁与单次真实 `deepseek-flash` 联调验收（76 tokens），准备提交 PR 合入 `main` 后推进 M3 LangGraph 工具调用。**
 
 任何接手本项目的 AI 都必须阅读并持续维护本文件。这里集中记录当前进度和下一步，技术决策见 [架构与工程规范](ARCHITECTURE.md)，运行命令见 [README](../README.md)，AI 操作规则见 [AGENTS.md](../AGENTS.md)。
 
 ## 现在从哪里接手
 
 - **目标**　参考 nanobot 开发个人 AI 助手。用户通过终端和网页对话，助手能调用模型和工具、保存会话，最终以 Docker 镜像在 Linux 服务器上线并演练回退。用户的学习目标是亲自经历每一步工程迭代。
-- **工作现场**　`main` 已同步 `87e8775`（PR #19 squash 合并），远端与本地 `refactor/web-hooks` 分支及临时脚本已清理。前端 Hooks 重构完成：`frontend/src/App.tsx` 由 751 行降至 102 行，仅保留渲染与轻量派生；状态与副作用位于 `frontend/src/hooks/` 下 `chatState.ts`、`useHealthCheck.ts`、`useConversationMessages.ts`、`useConversationList.ts`、`useMessageComposer.ts`、`useChatSession.ts`；`chatState.test.ts` 与 `useHealthCheck.test.tsx` 共 10 项单测，`App.test.tsx` 21 项断言未改，E2E 4 项未改。
-- **下一项任务**　从最新 `main` 输出 M2 真实模型开工前审核文档（替换固定回复，明确普通对话、超时与错误处理方案），等待用户确认后再创建分支实施。
-- **接下来的功能**　推进 M2 真实模型（替换固定回复实现，验证普通对话、超时和错误提示），按先审核后编码推进。发现更合适的实现时先说明收益、代价和切换成本，由用户决定是否采用。
+- **工作现场**　当前位于分支 `feat/agent-real-llm`（基于 `main` 的 `87e8775`），已完成 M2 真实大模型接入、全量自动化验证（backend 58 项、cli 9 项、frontend 54 项、Playwright E2E 4 项）及唯一一次真实 `deepseek-flash` 联调验收（请求 ID `req_66050a4a7217496a`，耗时 `512.27ms`，`total_tokens=76`，日志零泄密），临时测试脚本与 E2E 报告均已清理。
+- **下一项任务**　提交推送 `feat/agent-real-llm` 创建 PR，等待三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）通过后 squash 合并回 `main`，并同步主干状态。
+- **接下来的功能**　从最新 `main` 输出 M3 LangGraph 工具调用开工前审核方案（引入 `StateGraph` 与 `get_current_time` 时区工具），待用户确认后创建分支实施。
 
 ## 路线与验收
 
@@ -27,7 +27,7 @@
 | M1.9 | Web 客户端 | 第一小步健康检查页面已合并（PR #7，`1ab241f`）；第二小步令牌认证与会话列表已合并（PR #9，`87aeb6b`）；第三小步聊天界面与发送/历史恢复已合并（PR #11，`86e48b0`）：全屏两栏、时间分组会话栏、历史、幂等重试与迟到回复隔离；frontend 35 项测试通过，真实浏览器验证发送、切换、刷新恢复、失败重试与 502/健康恢复；专属狐狸 Logo 已合并（PR #13，`5f43302`）：令牌页、侧栏、状态页、空态与 favicon，frontend 38 项测试通过，真实浏览器验证展示与重试恢复流程；R-07 失败消息编辑与放弃、R-08 延迟历史覆盖防护、R-09 会话列表并发竞态防护已通过 PR #15（`6d26543`）合并（frontend 44 项测试通过） |
 | M1.10 | 轻量 Playwright | 已通过 PR #17 合并为 `cc856df`：单浏览器（系统 Chrome，可用 `PLAYWRIGHT_CHANNEL` 覆盖）、1 worker，单个 `chat.spec.ts` 覆盖登录与创建会话、发送与刷新后重新认证恢复历史、422 失败后重新编辑、504 失败后重试幂等；三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过，`npm --prefix frontend run test:e2e` 4 项通过 |
 | 前端 Hooks 重构 | 拆分 App 状态与副作用 | 已通过 PR #19 合并为 `87e8775`：三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过，新增 `frontend/src/hooks/` 下 6 个模块与 2 个测试文件（新增 10 项），`App.tsx` 由 751 行降至 102 行；frontend 54 项与 E2E 4 项通过；远端与本地 `refactor/web-hooks` 分支已清理 |
-| M2 | 真实模型 | 待开发。替换固定回复实现，验证普通对话、超时和错误提示 |
+| M2 | 真实模型 | 已在 `feat/agent-real-llm` 实现并通过全量自动化检查（backend 58 项、cli 9 项、frontend 54 项、Playwright E2E 4 项）及单次真实 `deepseek-flash` 联调（`req_66050a4a7217496a`，200 OK，`total_tokens=76`，历史与日志脱敏核对通过）；准备提交 PR 合并 |
 | M3 | LangGraph 工具调用 | 待开发。查询上海时间，验证实际工具调用和结果回传 |
 | M4 | SQLite 持久化 | 待开发。重启后历史可恢复，重复请求不重复入库 |
 | M5 | Docker 与服务器上线 | 待开发。构建并发布镜像，远端验证两个入口、数据恢复与版本回退 |
@@ -50,7 +50,9 @@
 
 **前端 Hooks 重构验证（2026-12-21）**　测试先行红灯：新增 `chatState.test.ts` 与 `useHealthCheck.test.tsx` 后运行 Vitest，2 个测试文件因 `./chatState`、`./useHealthCheck` 模块不存在失败，既有 6 个文件 44 项通过。实现后 `./scripts/check.sh` 退出码 0：backend 47 项、cli 9 项、frontend 54 项（8 个文件）通过，oxlint 0 warning、类型检查与生产构建通过；`npm --prefix frontend run test:e2e` 4 项通过（约 4 秒），覆盖 S1～S3b 全部场景。`frontend/src/App.tsx` 由 751 行降至 102 行，状态与副作用迁移至 `frontend/src/hooks/`（`chatState.ts` 61 行、`useHealthCheck.ts` 42 行、`useConversationMessages.ts` 131 行、`useConversationList.ts` 275 行、`useMessageComposer.ts` 193 行、`useChatSession.ts` 210 行）；R-07、R-08、R-09 并发保护逻辑原样保留，`App.test.tsx` 21 项断言未修改全部通过。三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过后 squash 合并为 `87e8775`，远端与本地 `refactor/web-hooks` 分支及临时 PR/CI 脚本已清理。未覆盖：有头人工抽查（界面未变更，E2E 已覆盖主流程）。已清理 `frontend/test-results` 与 `frontend/playwright-report`。
 
-**代码入口**　[CLI 命令](../cli/src/my_agent_cli/main.py) → [HTTP 客户端](../cli/src/my_agent_cli/client.py) → [路由](../backend/app/api/routes.py) → [对话服务](../backend/app/chat/service.py) → [会话存储](../backend/app/chat/store.py) 与 [回复生成器](../backend/app/agent/responder.py)；网页端入口为 [App](../frontend/src/App.tsx) 与 [会话编排 Hook](../frontend/src/hooks/useChatSession.ts)（其余 Hooks 位于 [hooks](../frontend/src/hooks/chatState.ts)）、[健康检查请求](../frontend/src/api/health.ts)、[统一请求封装](../frontend/src/api/http.ts)、[会话接口](../frontend/src/api/conversations.ts) 与 [消息接口](../frontend/src/api/messages.ts)。[应用工厂](../backend/app/main.py) 负责组装依赖。
+**M2 真实模型自动化与单次真实联调验收（2026-12-22）**　遵循“真实模型调用节流”原则，开发与回归全程零真实外部 LLM 调用，仅在最后验收阶段发起唯一一次真实请求。测试先行红灯：新增 `backend/tests/test_llm_responder.py` 后运行 pytest，因 `app.agent.llm_responder` 未实现报错中断。实现后 `./scripts/check.sh` 退出码 0：backend 58 项（新增 11 项覆盖 `llm` 默认模式密钥/占位符/URL 强校验、`fixed` 无密钥模式、按完整轮次字符预算裁剪上下文、多轮记忆传递与 Token 用量日志、超时/401/429/500/空白回复脱敏转换及会话锁释放、DEBUG 级别第三方 `openai`/`httpx` 日志钳制）、cli 9 项、frontend 54 项通过，oxlint 0 warning、类型检查与生产构建通过；`npm --prefix frontend run test:e2e` 4 项通过（`MY_AGENT_RESPONDER_MODE=fixed` 离线运行）。单次真实模型联调：加载 `backend/.env`（`MY_AGENT_LLM_BASE_URL=https://api.deepseek.com/v1`、`MY_AGENT_LLM_MODEL=deepseek-flash`）经真实 API 路由创建会话并发送一条短消息，返回 HTTP 200（`request_id=req_66050a4a7217496a`，回复 `'连接正常'`，历史落盘 2 条），服务端日志输出 `elapsed_ms=512.27 input_tokens=73 output_tokens=3 total_tokens=76` 且未泄露访问令牌、模型密钥或对话原文。测试后已清理 `frontend/playwright-report`、`frontend/test-results` 与临时联调脚本。
+
+**代码入口**　[CLI 命令](../cli/src/my_agent_cli/main.py) → [HTTP 客户端](../cli/src/my_agent_cli/client.py) → [路由](../backend/app/api/routes.py) → [对话服务](../backend/app/chat/service.py) → [会话存储](../backend/app/chat/store.py)、[真实模型回复器](../backend/app/agent/llm_responder.py) 与 [固定回复生成器](../backend/app/agent/responder.py)；网页端入口为 [App](../frontend/src/App.tsx) 与 [会话编排 Hook](../frontend/src/hooks/useChatSession.ts)（其余 Hooks 位于 [hooks](../frontend/src/hooks/chatState.ts)）、[健康检查请求](../frontend/src/api/health.ts)、[统一请求封装](../frontend/src/api/http.ts)、[会话接口](../frontend/src/api/conversations.ts) 与 [消息接口](../frontend/src/api/messages.ts)。[应用工厂](../backend/app/main.py) 负责组装依赖。
 
 ## 审查与遗留问题
 
@@ -80,6 +82,7 @@
 3. **代码可读。** 命名表达职责，保持逻辑分段。注释解释业务约束和取舍。关键状态、外部调用和异常记录请求 ID 与必要摘要，日志避开令牌、密钥和完整对话。
 4. **Git 可追溯。** AI 执行任何 Git 命令前后必须按 [日志规范](ARCHITECTURE.md#63-ai-执行-git-命令的日志) 追加日志，包含只读命令。短分支聚焦一个任务，提交与 PR 标题采用约定式提交，如 `feat(cli): 实现终端会话交互`。提交前检查差异和测试，按 [PR 模板](../.github/pull_request_template.md) 记录验证与回退，检查和复审通过后 squash 合并。按用户授权执行提交、推送和合并。
 5. **临时文件即用即清。** 当前功能模块开发、联调或提交过程中生成的且后续不再使用的临时文件（如一次性辅助脚本、临时请求/响应载荷、调试产物与临时截图），可在当前模块收尾时直接删除，保持目录整洁。清理范围严格限于**本次功能模块**新生成的文件；严禁擅自删除上一功能模块或历史遗留的文件（即使看似无用），若发现历史无用文件须先向用户汇报确认。
+6. **真实模型调用节流。** 为控制调用成本，日常开发、回归与自动化测试一律使用模拟或桩模型；若确需验证真实大模型效果，单个功能模块开发全过程中**最多发起一次**真实 LLM 调用，调用前须审慎评估时机与必要性，非必须验证真实模型效果的场景一律不调用。
 
 ## 所有 AI 必须执行的维护流程
 
@@ -111,3 +114,4 @@
 | 2026-12-21 | 提交并合并 PR #17（M1.10 轻量 Playwright 端到端验收） | 推送 `test/web-playwright` 并创建 PR #17；三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过后 squash 合并为 `cc856df`；已删除远端与本地 `test/web-playwright` 分支并同步 `main`；清理失败的 `chromium-1260` 浏览器缓存与测试报告临时产物 | 从最新 `main` 输出前端 Hooks 重构开工前审核文档，确认后创建分支实施 |
 | 2026-12-21 | 输出并确认前端 Hooks 重构审核方案，实现拆分 | 在 `refactor/web-hooks` 新增 `frontend/src/hooks/` 下 `chatState.ts`、`useHealthCheck.ts`、`useConversationMessages.ts`、`useConversationList.ts`、`useMessageComposer.ts`、`useChatSession.ts` 及 2 个测试文件（10 项），`App.tsx` 由 751 行降至 102 行；测试先行红灯：2 个新测试文件因模块缺失失败、既有 44 项通过。实现后 `./scripts/check.sh` 退出码 0（backend 47、cli 9、frontend 54 项），oxlint 0 warning、类型检查与构建通过；`npm --prefix frontend run test:e2e` 4 项通过（约 4 秒） | 提交推送创建 PR，等待三项 CI 通过后 squash 合并、清理分支并同步文档，随后输出 M2 真实模型开工前审核文档 |
 | 2026-12-21 | 提交并合并 PR #19（前端 Hooks 重构） | 推送 `refactor/web-hooks` 并创建 PR #19；三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过后 squash 合并为 `87e8775`；已删除远端与本地 `refactor/web-hooks` 分支并同步 `main`，清理临时 PR 与 CI 查询脚本 | 从最新 `main` 输出 M2 真实模型开工前审核文档，确认后创建分支实施 |
+| 2026-12-22 | 实现 M2 真实模型接入、补充调用节流规范并完成单次真实联调 | 在 `feat/agent-real-llm` 锁定安装 `langchain-openai`/`langchain-core`，新增 `LlmResponder`（完整轮次预算裁剪、Token 用量日志、超时与 401/429/5xx/空白回复脱敏映射）、`config.py` 双模式与密钥占位强校验、`logging_config.py` 第三方日志钳制及 Playwright `fixed` 模式兼容；新增协作规则第 6 条“真实模型调用节流”。`./scripts/check.sh` 退出码 0（backend 58、cli 9、frontend 54 项），`npm --prefix frontend run test:e2e` 4 项通过；唯一一次真实 `deepseek-flash` 联调 200 OK（`req_66050a4a7217496a`，`512.27ms`，`76 tokens`，日志零泄密），功能提交 `2a7cf14`，已清理 E2E 报告与临时脚本 | 提交推送创建 PR，待三项 CI 通过后 squash 合并回 `main`，随后输出 M3 LangGraph 工具调用开工前审核方案 |

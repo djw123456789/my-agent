@@ -7,7 +7,7 @@
 ## 目录结构
 
 ```text
-backend/            FastAPI 服务端（配置加载、鉴权、会话管理与固定回复接口）
+backend/            FastAPI 服务端（配置加载、鉴权、会话管理与真实大模型/模拟回复接口）
 cli/                Python 终端客户端（单次子命令、交互式连续对话与失败 /retry 重试）
 frontend/           React + TypeScript + Vite 网页端（全屏聊天、令牌认证与会话/消息）
 docs/               技术架构与工程交付规范
@@ -38,12 +38,15 @@ scripts/check.sh    本地与 CI 共用的一键基础质量检查脚本
 ```bash
 cd backend
 cp .env.example .env
-# 编辑 backend/.env，将 MY_AGENT_ACCESS_TOKEN 替换为至少 16 位的随机令牌（例如 openssl rand -hex 24）
+# 编辑 backend/.env：
+# 1. 将 MY_AGENT_ACCESS_TOKEN 替换为至少 16 位的随机令牌（例如 openssl rand -hex 24）
+# 2. 将 MY_AGENT_LLM_API_KEY 替换为你的真实大模型 API 密钥，并按需核对 MY_AGENT_LLM_BASE_URL 与 MY_AGENT_LLM_MODEL
+# （若仅想离线体验模拟固定回复，可将 MY_AGENT_RESPONDER_MODE 设为 fixed）
 uv sync --locked
 uv run uvicorn app.main:create_app --factory --reload --port 8000
 ```
 
-验证健康检查、鉴权与固定回复对话接口：
+验证健康检查、鉴权与对话接口：
 
 ```bash
 # 1. 健康检查（免令牌）
@@ -53,7 +56,7 @@ curl -i http://127.0.0.1:8000/health
 curl -s -X POST http://127.0.0.1:8000/api/conversations \
   -H "Authorization: Bearer <你的个人访问令牌>"
 
-# 3. 发送消息获取固定回复
+# 3. 发送消息获取助手回复
 curl -s -X POST http://127.0.0.1:8000/api/conversations/<conversation_id>/messages \
   -H "Authorization: Bearer <你的个人访问令牌>" \
   -H "Content-Type: application/json" \

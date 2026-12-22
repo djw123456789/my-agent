@@ -51,6 +51,15 @@ def setup_logging(level: str = "INFO") -> None:
     root_logger.handlers.insert(0, handler)
     root_logger.setLevel(normalized_level)
 
-    # 降低 uvicorn 默认访问日志级别，统一由应用请求中间件输出带 request_id 的访问日志
-    logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
+    # 降低 uvicorn 默认访问日志级别，统一由应用请求中间件输出带 request_id 的访问日志；
+    # 同时钳制第三方 HTTP/SDK 日志器至 WARNING，防止 DEBUG 模式下打印密钥或对话报文
+    for noisy_logger in (
+        "uvicorn.access",
+        "openai",
+        "httpx",
+        "httpcore",
+        "httpx2",
+        "httpcore2",
+    ):
+        logging.getLogger(noisy_logger).setLevel(logging.WARNING)
     logging.getLogger(__name__).info("日志系统初始化完成 level=%s", normalized_level)

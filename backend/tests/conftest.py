@@ -55,6 +55,7 @@ def make_settings(**overrides: object) -> Settings:
     """
     defaults: dict[str, object] = {
         "access_token": TEST_ACCESS_TOKEN,
+        "responder_mode": "fixed",
         "log_level": "INFO",
         "max_input_chars": 50,
         "reply_timeout_seconds": 5.0,

@@ -103,6 +103,7 @@ def test_config_log_is_emitted_after_logging_setup(
     monkeypatch.chdir(tmp_path)  # 避免读到开发者本地的 backend/.env
     monkeypatch.setenv("MY_AGENT_LOG_LEVEL", "info")
     monkeypatch.setenv("MY_AGENT_ACCESS_TOKEN", TEST_ACCESS_TOKEN)
+    monkeypatch.setenv("MY_AGENT_RESPONDER_MODE", "fixed")
     get_settings.cache_clear()
     try:
         create_app()

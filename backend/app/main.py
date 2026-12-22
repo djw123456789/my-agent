@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app import __version__
+from app.agent.llm_responder import LlmResponder
 from app.agent.responder import FixedResponder, Responder
 from app.api.errors import register_error_handlers
 from app.api.middleware import request_context_middleware
@@ -44,26 +45,33 @@ def create_app(
     所有核心依赖均支持外部注入，便于测试替换配置、会话存储或回复生成器。
 
     :param settings: 可选配置对象；未传入时从环境变量或 ``.env`` 加载。
-    :param store: 可选会话存储实现；默认使用 M1 内存存储。
-    :param responder: 可选回复生成器实现；默认使用 M1 固定回复生成器。
+    :param store: 可选会话存储实现；默认使用内存存储。
+    :param responder: 可选回复生成器实现；默认按 ``responder_mode`` 组装真实或固定回复生成器。
     :return: 组装完毕的 FastAPI 应用实例。
     """
     # 先读配置（日志级别来自配置），再初始化日志；配置相关日志必须放在 setup_logging 之后
     resolved_settings = settings or get_settings()
     setup_logging(resolved_settings.log_level)
     logger.info(
-        "配置加载完成 source=%s log_level=%s max_input_chars=%d timeout_s=%.1f delay_s=%.1f",
+        "配置加载完成 source=%s log_level=%s responder_mode=%s model=%s "
+        "max_input_chars=%d timeout_s=%.1f",
         "injected" if settings else "env",
         resolved_settings.log_level,
+        resolved_settings.responder_mode,
+        resolved_settings.llm_model if resolved_settings.responder_mode == "llm" else "-",
         resolved_settings.max_input_chars,
         resolved_settings.reply_timeout_seconds,
-        resolved_settings.fixed_reply_delay_seconds,
     )
 
     resolved_store = store or InMemoryConversationStore()
-    resolved_responder = responder or FixedResponder(
-        delay_seconds=resolved_settings.fixed_reply_delay_seconds,
-    )
+    if responder is not None:
+        resolved_responder = responder
+    elif resolved_settings.responder_mode == "fixed":
+        resolved_responder = FixedResponder(
+            delay_seconds=resolved_settings.fixed_reply_delay_seconds,
+        )
+    else:
+        resolved_responder = LlmResponder.from_settings(resolved_settings)
     chat_service = ChatService(
         store=resolved_store,
         responder=resolved_responder,
