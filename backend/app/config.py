@@ -19,6 +19,7 @@ MIN_ACCESS_TOKEN_CHARS = 16
 DEFAULT_LLM_SYSTEM_PROMPT = (
     "你是 My Agent，一个简洁、准确、可靠的个人 AI 助手。"
     "请默认使用清晰自然的中文回答用户问题，不编造未确认的事实。"
+    "查询当前时间时调用 get_current_time，根据结果说明当地时间和时区。"
 )
 
 # 拒绝仓库公开配置样例及常见占位文本作为生产/本地访问令牌，防止未改 .env 直接暴露接口

@@ -1,15 +1,14 @@
 # My Agent 开发进度与 AI 交接
 
-**最后更新 2026-12-22（北京时间） · M2 真实模型接入已完成全量自动化门禁与单次真实 `deepseek-flash` 联调验收（76 tokens），准备提交 PR 合入 `main` 后推进 M3 LangGraph 工具调用。**
+**最后更新 2026-12-23（北京时间） · M3 用户验收通过，R-10、R-11 已修复，本地全量回归 137 项通过。[PR #22](https://github.com/djw123456789/my-agent/pull/22) 已创建，暂不合并。**
 
 任何接手本项目的 AI 都必须阅读并持续维护本文件。这里集中记录当前进度和下一步，技术决策见 [架构与工程规范](ARCHITECTURE.md)，运行命令见 [README](../README.md)，AI 操作规则见 [AGENTS.md](../AGENTS.md)。
 
 ## 现在从哪里接手
 
 - **目标**　参考 nanobot 开发个人 AI 助手。用户通过终端和网页对话，助手能调用模型和工具、保存会话，最终以 Docker 镜像在 Linux 服务器上线并演练回退。用户的学习目标是亲自经历每一步工程迭代。
-- **工作现场**　当前位于分支 `feat/agent-real-llm`（基于 `main` 的 `87e8775`），已完成 M2 真实大模型接入、全量自动化验证（backend 58 项、cli 9 项、frontend 54 项、Playwright E2E 4 项）及唯一一次真实 `deepseek-flash` 联调验收（请求 ID `req_66050a4a7217496a`，耗时 `512.27ms`，`total_tokens=76`，日志零泄密），临时测试脚本与 E2E 报告均已清理。
-- **下一项任务**　提交推送 `feat/agent-real-llm` 创建 PR，等待三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）通过后 squash 合并回 `main`，并同步主干状态。
-- **接下来的功能**　从最新 `main` 输出 M3 LangGraph 工具调用开工前审核方案（引入 `StateGraph` 与 `get_current_time` 时区工具），待用户确认后创建分支实施。
+- **工作现场**　刷新远端主干后由 `cddebe8` 创建 `feat/time-tool`，功能提交 `49dac36` 已推送，PR #22 指向 `main`，暂不合并。接手时 `docs/PROJECT.md` 和 `gitlog/2026-12-22.log` 已有未提交修改，保留原内容。
+- **下一项任务**　核对 PR #22 最新提交的远端 CI 和审查意见。保持 PR 开放，等待用户决定是否合并。
 
 ## 路线与验收
 
@@ -27,10 +26,68 @@
 | M1.9 | Web 客户端 | 第一小步健康检查页面已合并（PR #7，`1ab241f`）；第二小步令牌认证与会话列表已合并（PR #9，`87aeb6b`）；第三小步聊天界面与发送/历史恢复已合并（PR #11，`86e48b0`）：全屏两栏、时间分组会话栏、历史、幂等重试与迟到回复隔离；frontend 35 项测试通过，真实浏览器验证发送、切换、刷新恢复、失败重试与 502/健康恢复；专属狐狸 Logo 已合并（PR #13，`5f43302`）：令牌页、侧栏、状态页、空态与 favicon，frontend 38 项测试通过，真实浏览器验证展示与重试恢复流程；R-07 失败消息编辑与放弃、R-08 延迟历史覆盖防护、R-09 会话列表并发竞态防护已通过 PR #15（`6d26543`）合并（frontend 44 项测试通过） |
 | M1.10 | 轻量 Playwright | 已通过 PR #17 合并为 `cc856df`：单浏览器（系统 Chrome，可用 `PLAYWRIGHT_CHANNEL` 覆盖）、1 worker，单个 `chat.spec.ts` 覆盖登录与创建会话、发送与刷新后重新认证恢复历史、422 失败后重新编辑、504 失败后重试幂等；三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过，`npm --prefix frontend run test:e2e` 4 项通过 |
 | 前端 Hooks 重构 | 拆分 App 状态与副作用 | 已通过 PR #19 合并为 `87e8775`：三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过，新增 `frontend/src/hooks/` 下 6 个模块与 2 个测试文件（新增 10 项），`App.tsx` 由 751 行降至 102 行；frontend 54 项与 E2E 4 项通过；远端与本地 `refactor/web-hooks` 分支已清理 |
-| M2 | 真实模型 | 已在 `feat/agent-real-llm` 实现并通过全量自动化检查（backend 58 项、cli 9 项、frontend 54 项、Playwright E2E 4 项）及单次真实 `deepseek-flash` 联调（`req_66050a4a7217496a`，200 OK，`total_tokens=76`，历史与日志脱敏核对通过）；准备提交 PR 合并 |
-| M3 | LangGraph 工具调用 | 待开发。查询上海时间，验证实际工具调用和结果回传 |
+| M2 | 真实模型 | 已通过 PR #21 合并为 `cddebe8`：三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过，backend 58 项、cli 9 项、frontend 54 项、Playwright E2E 4 项通过；单次真实 `deepseek-flash` 联调 200 OK（`req_66050a4a7217496a`，`total_tokens=76`，历史与日志脱敏核对通过） |
+| M3 | LangGraph 工具调用 | 12 项离线测试通过，R-10 与 R-11 已修复，用户验收通过。PR #22 已创建，远端 CI 待核对，线上模型未验证 |
 | M4 | SQLite 持久化 | 待开发。重启后历史可恢复，重复请求不重复入库 |
 | M5 | Docker 与服务器上线 | 待开发。构建并发布镜像，远端验证两个入口、数据恢复与版本回退 |
+
+## M3 已确认方案与验收
+
+**目标与范围**　覆盖架构需求 R3。用户从 CLI 或网页询问“上海现在几点？”，助手基于实际工具结果回答当地时间和时区。仅调整后端模型编排、依赖锁、测试和文档。保留现有 HTTP 契约、`fixed` 模式与内存历史，工具记录持久化留给 M4。
+
+1. **入口与状态**　发送消息接口完成认证，`ChatService` 登记轮次，已完成请求直接重放。新轮次由 `LlmResponder` 按 M2 预算裁剪完整历史。每次调用独立初始化 LangGraph `StateGraph` 的消息列表与工具轮数，沿用整轮超时。
+2. **模型分支**　通过 LangChain 绑定唯一工具。无调用时提取非空文本并结束。有调用时保留原始助手消息，按调用 ID 逐一关联 `ToolMessage`，再交给模型生成答复。每次进入工具节点计一轮，最多两轮，每轮最多 4 次调用。超限时在执行前整批拒绝并返回 502。
+3. **工具与失败**　用 Pydantic 校验参数，`zoneinfo` 将注入时钟的 UTC 时间转换为目标时区，返回 ISO 8601 时间和时区名。未知工具或非法时区返回结构化错误，禁止动态执行。调用 ID 缺失、超限或空答复走 502，超时走 504，取消向上传播。失败释放会话，不写半轮历史。
+4. **输出与排障**　成功仅写入用户消息与最终答复。按请求 ID 记录已知工具名、轮次、状态、耗时与模型用量，不记录原始参数、对话或密钥。出现回归可切换到 `fixed` 模式验证基础聊天。
+
+**验收**　固定时钟为 `2026-12-23T00:00:00Z`，上海应返回 `2026-12-23T08:00:00+08:00` 和 `Asia/Shanghai`。桩模型第二次调用必须收到匹配 ID 的真实工具结果并据此作答。经 HTTP 重放同一消息，工具累计执行一次，历史仅两条。另测普通回答、非法参数、超限、超时释放、跨会话隔离及日志脱敏。运行 `./scripts/check.sh` 和 Playwright。完整模型闭环至少需要两次模型请求，按第 6 条节流规则使用桩模型，真实供应商闭环单独标记未验证。
+
+**本地结果（2026-12-23）**　[时间工具](../backend/app/agent/time_tool.py) 与 [执行图](../backend/app/agent/tool_graph.py) 由回复器组装。[新增测试](../backend/tests/test_time_tool.py) 首次因缺少 `app.agent.time_tool` 失败。实现后通过固定时钟、HTTP 幂等与历史、错误纠正、调用 ID、循环上限、并发隔离和回传后超时重试测试。使用 httpx2 拦截 SDK 请求，验证工具定义与同轮两条结果的关联。Playwright 使用 fixed 模式，仅验证基础聊天回归。未调用真实模型。
+
+### M3 亲手验收
+
+在 `my-agent/backend` 目录打开终端，使用已同步依赖的 Python 虚拟环境。以下步骤无需启动服务或配置模型密钥，使用固定时钟和模拟模型，实际执行本地时间工具。
+
+1. **亲手检查输入和输出。** 复制整段命令。观察同一时刻在上海的日期、时间和时区，再看非法时区如何返回错误。
+
+   ```bash
+   .venv/bin/python - <<'PY'
+   from datetime import UTC, datetime
+   from app.agent.time_tool import execute_tool
+
+   def clock():
+       return datetime(2026, 12, 23, tzinfo=UTC)
+
+   for zone in ("Asia/Shanghai", "Invalid/City"):
+       call = {"name": "get_current_time", "args": {"timezone": zone}, "id": "demo"}
+       result = execute_tool(call, clock, 1)
+       print(result.status, result.content)
+   PY
+   ```
+
+   第一行应为 `success`，包含 `Asia/Shanghai` 和 `2026-12-23T08:00:00+08:00`。第二行应为 `error`，包含 `invalid_timezone`。可把上海改成 `UTC` 再运行，确认时间变为当天零点。
+2. **核对完整调用链。** 运行 `.venv/bin/python -m pytest tests/test_time_tool.py -v`，预期 12 项全部通过。查看 [HTTP 重放用例](../backend/tests/test_time_tool.py#L57)，对照同一消息发送两次时的断言，确认只执行一次工具、历史只有两条消息。
+3. **恢复与排查。** 将非法时区换为 `UTC` 后重试，应返回 `2026-12-23T00:00:00+00:00`。运行 `.venv/bin/python -m pytest tests/test_time_tool.py -k http_tool_replay -o log_cli=true --log-cli-level=INFO`，终端应仅出现一条 `tool=get_current_time` 且状态为 `ok`，重放日志含 `original_request_id`。
+4. **复测 R-10。** 在当前终端执行下方临时注入。修复前 4 项均通过，修复后应看到含模拟标记的两个用例失败（`2 failed, 2 passed`）。注入仅在本进程有效，无需修改文件。
+
+   ```bash
+   .venv/bin/python - <<'PY'
+   import logging, pytest
+   from app.agent import tool_graph
+   original = tool_graph.execute_tool
+
+   def probe(call, *args):
+       if "PRIVATE" in str(call):
+           logging.getLogger("app.agent.time_tool").warning("PRIVATE_SENTINEL")
+       return original(call, *args)
+
+   tool_graph.execute_tool = probe
+   pytest.main(["tests/test_time_tool.py", "-k", "correctable", "--tb=short", "--disable-warnings"])
+   PY
+   ```
+
+5. **复测 R-11 与恢复。** 运行 `.venv/bin/python -m pytest tests/test_time_tool.py -k 'correctable or batch' -o log_cli=true --log-cli-level=INFO`。预期 5 项通过。批次测试中应看到 `tool_batch_limit count=5 limit=4`，原先返回 200 的超限请求现返回 502，不执行任何工具。随后同 ID 重试 4 次调用成功，历史仅 2 条。
+6. **反馈结果。** 找不到解释器或依赖时，在当前目录执行 `uv sync --locked` 后重试。结果不符时记录失败步骤、实际输出和失败用例名，隐去密钥。进程退出即结束，本次验证不写入日常会话。
 
 ## 运行与验证
 
@@ -56,6 +113,8 @@
 
 ## 审查与遗留问题
 
+M3 复审问题已修复并通过本地复测，用户已反馈亲测通过。模型是否主动调用工具、真实供应商对工具协议的兼容性尚未实测。R-01 至 R-09 无新增证据，原结论保持不变。
+
 | 编号 | 状态 | 证据与关闭条件 |
 | --- | --- | --- |
 | R-01 存储异常后会话持续忙碌 | 回归测试通过 | [故障注入测试](../backend/tests/test_chat_api.py) 覆盖提交前释放运行状态和提交后避免重复写入 |
@@ -67,6 +126,8 @@
 | R-07 发送失败后无法编辑 | 已修复，回归通过 | 12 月 18 日在 [MessageList](../frontend/src/components/MessageList.tsx) 与 [App](../frontend/src/App.tsx) 新增“重新编辑”与“放弃”操作及按会话隔离草稿/重试种子；[前端单测](../frontend/src/App.test.tsx) 覆盖 4001 字符 422 后修改换新 ID 重发、原文重发复用原 ID 且后续普通消息换新 ID、放弃后解锁重发 |
 | R-08 历史覆盖新回复 | 已修复，回归通过 | 12 月 18 日在 [App](../frontend/src/App.tsx) 为消息历史拉取增加服务端前缀与本地已确认新消息按 `message_id` 去重合并及变更代数保护；[前端单测](../frontend/src/App.test.tsx) 验证发送中切出再切回且旧历史晚于发送成功返回时，新提问与新回复保留且后续重拉无重复 |
 | R-09 旧列表覆盖新会话 | 已修复，回归通过 | 12 月 18 日在 [App](../frontend/src/App.tsx) 统一手动刷新与后台同步的列表请求取消、递增请求序号与新建会话创建序号对账合并；[前端单测](../frontend/src/App.test.tsx) 覆盖手动刷新延迟与发送后后台同步延迟两种竞态，新建会话及当前选中项均完整保留 |
+| R-10 异常日志脱敏断言漏检 | 已修复 | [错误纠正用例](../backend/tests/test_time_tool.py#L94) 用 caplog 检查错误及恢复状态，断言无原始参数和敏感标记。注入两条标记后两个用例按预期失败，移除后全部通过 |
+| R-11 单轮工具调用数未限制 | 已修复 | [模型节点](../backend/app/agent/tool_graph.py#L27) 在执行前限制每轮最多 4 次，兼顾多时区查询及批次开销。5 次调用返回 502，工具零执行且历史为空，同 ID 重试 4 次调用成功 |
 
 **复审建议（非阻塞）**
 - `--base-url`、`--timeout`、`-v` 只能写在子命令前，`my-agent health --timeout 5` 会被参数解析拒绝；可保持现状并在 README 说明，或支持子命令后置。
@@ -83,6 +144,24 @@
 4. **Git 可追溯。** AI 执行任何 Git 命令前后必须按 [日志规范](ARCHITECTURE.md#63-ai-执行-git-命令的日志) 追加日志，包含只读命令。短分支聚焦一个任务，提交与 PR 标题采用约定式提交，如 `feat(cli): 实现终端会话交互`。提交前检查差异和测试，按 [PR 模板](../.github/pull_request_template.md) 记录验证与回退，检查和复审通过后 squash 合并。按用户授权执行提交、推送和合并。
 5. **临时文件即用即清。** 当前功能模块开发、联调或提交过程中生成的且后续不再使用的临时文件（如一次性辅助脚本、临时请求/响应载荷、调试产物与临时截图），可在当前模块收尾时直接删除，保持目录整洁。清理范围严格限于**本次功能模块**新生成的文件；严禁擅自删除上一功能模块或历史遗留的文件（即使看似无用），若发现历史无用文件须先向用户汇报确认。
 6. **真实模型调用节流。** 为控制调用成本，日常开发、回归与自动化测试一律使用模拟或桩模型；若确需验证真实大模型效果，单个功能模块开发全过程中**最多发起一次**真实 LLM 调用，调用前须审慎评估时机与必要性，非必须验证真实模型效果的场景一律不调用。
+
+## 每次交付，AI 必须在对话中直接给出完整验收流程
+
+**用户只看当次对话的最终回复，就应能独立完成验收并判断是否通过。** 每次交付可独立验证的功能或修复时，AI 必须主动在回复中单列「你可以这样验收」，无需用户追问、打开文档或翻查历史消息。
+
+按实际操作顺序编号，每一步都写清“做什么”和“应该看到什么”。网页操作给出访问地址、按钮名称和示例输入；终端操作给出起始目录、可直接复制的命令和预期输出。需要多个终端时标明各自用途。纯后端或内部模块提供可改变输入、观察输出的最小示例。
+
+修复后，在当次回复中重新给出复现原问题、验证修复和检查相关功能的步骤。AI 同步将验收流程与结果写入本文件，供后续交接。文档链接、自动化测试摘要和“按上次步骤操作”均不能替代对话中的验收流程。
+
+| 必填项 | 交付要求 |
+| --- | --- |
+| 验收目标与准备 | 说明这次能验证什么、从哪个目录开始、需启动哪些服务、使用哪种配置。写明模拟范围、费用或数据影响 |
+| 正常流程 | 按顺序给出可复制的命令或页面操作、具体示例输入和每一步可核对的预期输出 |
+| 异常与恢复 | 至少覆盖一个与本次改动有关的失败或边界场景，说明如何触发、应看到什么、怎样恢复并重试 |
+| 排查与收尾 | 说明从哪里查看日志或请求 ID，如何停止测试服务、清理本轮测试数据，以及失败时需要反馈的脱敏信息 |
+| 验收记录 | 分开记录 AI 已执行的检查与用户亲测结果。交付时标记“待用户验收”，收到用户反馈后再更新为“用户验收通过”或“待修复”，修复后附复测步骤 |
+
+用户可按“模块 / 步骤 / 预期 / 实际 / 脱敏请求 ID 或截图”反馈。自动化测试通过、代码合并和用户验收分别记录。用户明确跳过时注明“用户跳过”及尚未验证的范围。
 
 ## 所有 AI 必须执行的维护流程
 
@@ -115,3 +194,12 @@
 | 2026-12-21 | 输出并确认前端 Hooks 重构审核方案，实现拆分 | 在 `refactor/web-hooks` 新增 `frontend/src/hooks/` 下 `chatState.ts`、`useHealthCheck.ts`、`useConversationMessages.ts`、`useConversationList.ts`、`useMessageComposer.ts`、`useChatSession.ts` 及 2 个测试文件（10 项），`App.tsx` 由 751 行降至 102 行；测试先行红灯：2 个新测试文件因模块缺失失败、既有 44 项通过。实现后 `./scripts/check.sh` 退出码 0（backend 47、cli 9、frontend 54 项），oxlint 0 warning、类型检查与构建通过；`npm --prefix frontend run test:e2e` 4 项通过（约 4 秒） | 提交推送创建 PR，等待三项 CI 通过后 squash 合并、清理分支并同步文档，随后输出 M2 真实模型开工前审核文档 |
 | 2026-12-21 | 提交并合并 PR #19（前端 Hooks 重构） | 推送 `refactor/web-hooks` 并创建 PR #19；三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过后 squash 合并为 `87e8775`；已删除远端与本地 `refactor/web-hooks` 分支并同步 `main`，清理临时 PR 与 CI 查询脚本 | 从最新 `main` 输出 M2 真实模型开工前审核文档，确认后创建分支实施 |
 | 2026-12-22 | 实现 M2 真实模型接入、补充调用节流规范并完成单次真实联调 | 在 `feat/agent-real-llm` 锁定安装 `langchain-openai`/`langchain-core`，新增 `LlmResponder`（完整轮次预算裁剪、Token 用量日志、超时与 401/429/5xx/空白回复脱敏映射）、`config.py` 双模式与密钥占位强校验、`logging_config.py` 第三方日志钳制及 Playwright `fixed` 模式兼容；新增协作规则第 6 条“真实模型调用节流”。`./scripts/check.sh` 退出码 0（backend 58、cli 9、frontend 54 项），`npm --prefix frontend run test:e2e` 4 项通过；唯一一次真实 `deepseek-flash` 联调 200 OK（`req_66050a4a7217496a`，`512.27ms`，`76 tokens`，日志零泄密），功能提交 `2a7cf14`，已清理 E2E 报告与临时脚本 | 提交推送创建 PR，待三项 CI 通过后 squash 合并回 `main`，随后输出 M3 LangGraph 工具调用开工前审核方案 |
+| 2026-12-22 | 提交并合并 PR #21（M2 真实模型接入） | 推送 `feat/agent-real-llm` 并创建 PR #21；三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过后 squash 合并为 `cddebe8`；已删除远端与本地 `feat/agent-real-llm` 分支并快进同步 `main`，清理本轮临时 PR 辅助脚本 | 输出 M3 LangGraph 工具调用开工前审核方案，待用户确认后创建分支实施 |
+| 2026-12-23 | M3 开工审核方案 | 核对 main（cddebe8）、现有工作区差异、消息入口、模型回复器与架构 R3。仅更新交接和命令日志，未运行功能测试或调用真实模型 | 待用户确认方案，建分支后测试先行 |
+| 2026-12-23 | 用户确认并实现 M3 LangGraph 时间工具 | `feat/time-tool`，引入 langgraph 与 tzdata。预期失败后实现并通过 `./scripts/check.sh`（backend 69、cli 9、frontend 54 项，静态检查及构建通过）和 Playwright 4 项。真实模型调用 0 次，已清理 E2E 临时报告 | 复审，按授权提交并创建 PR，待远端 CI |
+| 2026-12-23 | 增加逐模块用户验收规则并补齐 M3 操作示例 | AI 复跑时间工具离线测试，11 项通过。用户验收待反馈 | 核对上海时间、非法时区及重放结果，完成 M3 复审 |
+| 2026-12-23 | M3 首轮代码复审 | 后端 69 项（含 M3 11 项）、Ruff 检查与格式校验通过。复核上海、UTC、非法时区和重放日志。进程内实验确认 R-10、R-11，未改源码，未调用真实模型 | 修复 R-10 后复审，用户验收待反馈 |
+| 2026-12-23 | 明确对话内验收规则 | 功能交付及修复复测均须在当次最终回复中提供完整操作与预期结果 | M3 复测交付时按新规则执行 |
+| 2026-12-23 | 修复 R-10 与 R-11 | 修复前注入两条模拟标记仍通过，5 次调用返回 200。修复后注入准确触发 2 项失败，退出后 M3 12 项、后端共 70 项、Ruff 检查和格式校验通过。未调用真实模型，未重跑前端和 CLI | 待用户验收，按授权提交并创建 PR |
+| 2026-12-23 | M3 用户验收通过，完成提交前全量回归 | 用户确认亲测通过。AI 重跑 ./scripts/check.sh（后端 70、CLI 9、前端 54 项，静态检查与构建通过）和 Playwright 4 项，均通过。未调用真实模型 | 创建 PR 并检查 CI，暂不合并 |
+| 2026-12-23 | M3 提交并创建 [PR #22](https://github.com/djw123456789/my-agent/pull/22) | 已推送 feat/time-tool，功能提交 `49dac36`，确认目标为 main，PR 开放且未合并 | 核对最新 CI，按用户要求暂不合并 |
