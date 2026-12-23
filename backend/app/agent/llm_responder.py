@@ -1,4 +1,4 @@
-"""M2 真实大模型回复生成器实现（基于 LangChain OpenAI 兼容聊天模型抽象）。
+"""支持时间工具的真实大模型回复生成器实现（基于 LangChain OpenAI 兼容聊天模型抽象）。
 
 负责按字符预算选取最近的完整历史问答轮次、组装系统提示与当前输入、调用远程模型接口、
 提取 Token 用量写入请求关联日志，并将供应商超时、鉴权、限流与服务不可用统一映射为脱敏业务异常。
@@ -17,6 +17,8 @@ import openai
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
+from app.agent.time_tool import TIME_TOOL, Clock, utc_now
+from app.agent.tool_graph import build_graph
 from app.chat.models import Message
 from app.config import Settings
 from app.errors import ReplyFailedError, ReplyTimeoutError
@@ -130,12 +132,15 @@ class LlmResponder:
         model_name: str,
         system_prompt: str,
         max_context_chars: int,
+        *,
+        clock: Clock = utc_now,
     ) -> None:
         """初始化真实大模型回复生成器。"""
         self._chat_model = chat_model
         self._model_name = model_name
         self._system_prompt = system_prompt
         self._max_context_chars = max_context_chars
+        self._graph = build_graph(self._invoke_model, clock)
 
     @property
     def model_name(self) -> str:
@@ -157,11 +162,24 @@ class LlmResponder:
             max_retries=0,
         )
         return cls(
-            chat_model=chat_model,
+            chat_model=chat_model.bind_tools([TIME_TOOL]),
             model_name=settings.llm_model,
             system_prompt=settings.llm_system_prompt,
             max_context_chars=settings.llm_max_context_chars,
         )
+
+    async def _invoke_model(self, messages: list[BaseMessage]) -> BaseMessage:
+        """单独统计每次模型调用，包含只返回工具指令的响应。"""
+        started = time.perf_counter()
+        message = await self._chat_model.ainvoke(messages)
+        logger.info(
+            "模型调用完成 model=%s elapsed_ms=%.2f "
+            "input_tokens=%s output_tokens=%s total_tokens=%s",
+            self._model_name,
+            (time.perf_counter() - started) * 1000,
+            *_extract_usage_tokens(message),
+        )
+        return message
 
     async def reply(self, history: Sequence[Message], user_text: str) -> str:
         """构造上下文并调用大模型生成完整回复，统一捕获并脱敏转换下游异常。"""
@@ -182,7 +200,10 @@ class LlmResponder:
 
         started_at = time.perf_counter()
         try:
-            ai_message = await self._chat_model.ainvoke(messages)
+            state = await self._graph.ainvoke({"messages": messages, "rounds": 0})
+            ai_message = state["messages"][-1]
+        except ReplyFailedError:
+            raise
         except asyncio.CancelledError:
             raise
         except (TimeoutError, httpx.TimeoutException, openai.APITimeoutError) as exc:
@@ -235,15 +256,11 @@ class LlmResponder:
             )
             raise ReplyFailedError()
 
-        in_tokens, out_tokens, total_tokens = _extract_usage_tokens(ai_message)
         logger.info(
-            "模型请求完成 model=%s reply_chars=%d elapsed_ms=%.2f "
-            "input_tokens=%s output_tokens=%s total_tokens=%s",
+            "回复生成完成 model=%s reply_chars=%d elapsed_ms=%.2f rounds=%d",
             self._model_name,
             len(reply_text),
             elapsed_ms,
-            in_tokens,
-            out_tokens,
-            total_tokens,
+            state["rounds"],
         )
         return reply_text

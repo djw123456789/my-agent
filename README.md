@@ -46,6 +46,12 @@ uv sync --locked
 uv run uvicorn app.main:create_app --factory --reload --port 8000
 ```
 
+**按时区查询时间**
+
+在 `llm` 模式下，请选择支持 OpenAI 兼容工具调用的模型。在网页或 CLI 中询问“上海现在几点？”，按请求 ID 查看后端日志中的 `tool=get_current_time` 和 `status=ok`。工具返回当地时间、UTC 偏移量和 IANA 时区名。自定义系统提示时，请保留查询当前时间需使用工具的要求。
+
+每条消息最多执行两轮工具，每轮最多 4 次调用。单轮超限时该批次全部拒绝，返回 HTTP 502（`REPLY_FAILED`），可减少查询的时区数量后重试。所有模型请求共享整轮超时预算。普通回答通常需要一次模型请求，调用工具后还需请求模型生成答复。`fixed` 模式仅返回模拟文本。离线验证可在仓库根目录执行 `uv --directory backend run --locked pytest tests/test_time_tool.py`。
+
 验证健康检查、鉴权与对话接口：
 
 ```bash
