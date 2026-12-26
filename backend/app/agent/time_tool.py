@@ -10,6 +10,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from langchain_core.messages import ToolCall, ToolMessage
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from app.chat.tool_trace import ToolSummary, tool_trace
+
 logger = logging.getLogger(__name__)
 Clock = Callable[[], datetime]
 
@@ -52,12 +54,18 @@ def execute_tool(call: ToolCall, clock: Clock, round_number: int) -> ToolMessage
         except (ZoneInfoNotFoundError, ValueError, OSError):
             result = {"error": "invalid_timezone"}
 
+    name = TIME_TOOL["name"] if known else "unknown"
+    status = result.get("error", "ok")
+    elapsed = (time.perf_counter() - started) * 1000
+    trace = tool_trace.get()
+    if trace is not None:
+        trace.append(ToolSummary(call["id"] or "", round_number, name, status, elapsed))
     logger.info(
         "工具执行 tool=%s round=%d status=%s elapsed_ms=%.2f",
-        TIME_TOOL["name"] if known else "unknown",
+        name,
         round_number,
-        result.get("error", "ok"),
-        (time.perf_counter() - started) * 1000,
+        status,
+        elapsed,
     )
     return ToolMessage(
         content=json.dumps(result),

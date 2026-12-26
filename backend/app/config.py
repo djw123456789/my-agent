@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -69,6 +70,8 @@ class Settings(BaseSettings):
     # 个人访问令牌（必填），使用 SecretStr 防止在 repr 或校验错误中暴露明文
     access_token: SecretStr
     log_level: LogLevel = "INFO"
+    # 默认路径与启动目录无关，部署时可指向持久卷。
+    db_path: Path = Path(__file__).resolve().parents[1] / "data" / "my-agent.sqlite3"
     # 单条用户消息最大允许字符数
     max_input_chars: int = Field(default=4000, gt=0, le=100_000)
     # 单轮回复生成超时时间（秒），超时返回 504 REPLY_TIMEOUT

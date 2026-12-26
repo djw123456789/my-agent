@@ -48,6 +48,12 @@ class FailingResponder:
         raise RuntimeError("upstream provider key=SK_PROVIDER_SECRET_000 exploded")
 
 
+@pytest.fixture(autouse=True)
+def isolated_database(tmp_path, monkeypatch):
+    """所有应用实例使用用例独享的 SQLite 文件，禁止触碰开发库。"""
+    monkeypatch.setenv("MY_AGENT_DB_PATH", str(tmp_path / "test.sqlite3"))
+
+
 def make_settings(**overrides: object) -> Settings:
     """构造与本地 ``.env`` 隔离的测试配置实例。
 
@@ -77,7 +83,7 @@ async def client_factory() -> AsyncIterator[ClientFactory]:
         responder: Responder | None = None,
         **setting_overrides: object,
     ) -> httpx.AsyncClient:
-        """创建绑定独立应用实例与内存存储的 ASGI 测试客户端。"""
+        """创建绑定独立应用实例与临时数据库的 ASGI 测试客户端。"""
         settings = make_settings(**setting_overrides)
         app = create_app(
             settings=settings,

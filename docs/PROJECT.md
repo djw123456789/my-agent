@@ -1,14 +1,14 @@
 # My Agent 开发进度与 AI 交接
 
-**最后更新 2026-12-23（北京时间） · M3 用户验收通过，R-10、R-11 已修复，本地全量回归 137 项通过。[PR #22](https://github.com/djw123456789/my-agent/pull/22) 已创建，暂不合并。**
+**最后更新 2026-12-26（北京时间） · M4 用户亲测通过，复审修复 R-13、R-14，独立全量检查通过。**
 
 任何接手本项目的 AI 都必须阅读并持续维护本文件。这里集中记录当前进度和下一步，技术决策见 [架构与工程规范](ARCHITECTURE.md)，运行命令见 [README](../README.md)，AI 操作规则见 [AGENTS.md](../AGENTS.md)。
 
 ## 现在从哪里接手
 
 - **目标**　参考 nanobot 开发个人 AI 助手。用户通过终端和网页对话，助手能调用模型和工具、保存会话，最终以 Docker 镜像在 Linux 服务器上线并演练回退。用户的学习目标是亲自经历每一步工程迭代。
-- **工作现场**　刷新远端主干后由 `cddebe8` 创建 `feat/time-tool`，功能提交 `49dac36` 已推送，PR #22 指向 `main`，暂不合并。接手时 `docs/PROJECT.md` 和 `gitlog/2026-12-22.log` 已有未提交修改，保留原内容。
-- **下一项任务**　核对 PR #22 最新提交的远端 CI 和审查意见。保持 PR 开放，等待用户决定是否合并。
+- **工作现场**　M4 在 `feat/sqlite-persistence`，从 `7a4650e` 独立拆分。已隔离本地容器改动，保留 12 月 22、23、25 日已有审计日志变更。
+- **下一项任务**　按授权提交、推送 M4，PR 检查通过后 squash 合并，再以合并结果为基线交付本地容器模块。
 
 ## 路线与验收
 
@@ -27,9 +27,76 @@
 | M1.10 | 轻量 Playwright | 已通过 PR #17 合并为 `cc856df`：单浏览器（系统 Chrome，可用 `PLAYWRIGHT_CHANNEL` 覆盖）、1 worker，单个 `chat.spec.ts` 覆盖登录与创建会话、发送与刷新后重新认证恢复历史、422 失败后重新编辑、504 失败后重试幂等；三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过，`npm --prefix frontend run test:e2e` 4 项通过 |
 | 前端 Hooks 重构 | 拆分 App 状态与副作用 | 已通过 PR #19 合并为 `87e8775`：三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过，新增 `frontend/src/hooks/` 下 6 个模块与 2 个测试文件（新增 10 项），`App.tsx` 由 751 行降至 102 行；frontend 54 项与 E2E 4 项通过；远端与本地 `refactor/web-hooks` 分支已清理 |
 | M2 | 真实模型 | 已通过 PR #21 合并为 `cddebe8`：三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过，backend 58 项、cli 9 项、frontend 54 项、Playwright E2E 4 项通过；单次真实 `deepseek-flash` 联调 200 OK（`req_66050a4a7217496a`，`total_tokens=76`，历史与日志脱敏核对通过） |
-| M3 | LangGraph 工具调用 | 12 项离线测试通过，R-10 与 R-11 已修复，用户验收通过。PR #22 已创建，远端 CI 待核对，线上模型未验证 |
-| M4 | SQLite 持久化 | 待开发。重启后历史可恢复，重复请求不重复入库 |
-| M5 | Docker 与服务器上线 | 待开发。构建并发布镜像，远端验证两个入口、数据恢复与版本回退 |
+| M3 | LangGraph 工具调用 | 12 项离线测试通过，R-10 与 R-11 已修复，用户验收通过。PR #22 三项 CI 通过，已合入 main（`7a4650e`），线上模型未验证 |
+| M4 | SQLite 持久化 | 用户亲测通过，CLI 与 Chrome 跨进程重启验证通过。复审修复 R-13、R-14，SQLite 专项 15 项通过，待 PR 检查 |
+| M5 | Docker 与服务器上线 | 本地容器交付另行评审。远端发布与回退待验证 |
+
+## M4 已确认方案与实现
+
+**目标**　单用户、单进程下，重启服务后 CLI 与网页仍可读取原会话。同一会话同一消息 ID 的已完成请求重放原结果，不重复写入或调用模型。保留 HTTP 契约、原有错误码和内存存储测试替身。
+
+1. **初始化**　在应用工厂注入实现 `ConversationStore` 的 SQLite 存储。使用 Python 标准库 `sqlite3` 和版本化 SQL，数据库路径由 `MY_AGENT_DB_PATH` 指定，默认放在 backend/data 下并排除出版本管理。测试使用独立临时库。启动校验版本，已有库升级前备份并验证恢复，迁移失败则停止启动，避免误用空库。
+2. **登记与重放**　会话、轮次和消息分表。短事务内检查会话、消息 ID 与正文，联合唯一约束防重复，部分唯一索引限制每个会话最多一条 running 轮次。已完成则重放，同 ID 改文拒绝，执行中按现有冲突语义返回，失败或中断允许同 ID 同正文显式重试。
+3. **执行与提交**　读取已完成历史后释放事务，再调用模型与工具。成功时原子写入两条有序消息、标题、活动时间和完成状态。用关联表按轮次、请求和工具调用 ID 保存工具执行摘要，避免原始参数进入日志或公开消息。失败回滚并条件释放运行态，防止覆盖已提交结果。
+4. **重启与恢复**　单实例启动时将遗留 running 标记为 interrupted，不自动重发。已提交结果可重放，提交前中断的外部调用可能在显式重试时再次发生。现有内存会话不自动迁移。
+5. **测试先行**　先做存储协议和重开同一临时库的失败测试，再验证跨进程重启、同 ID 重放及改文拒绝、会话并发隔离、写入故障回滚、工具摘要和迁移恢复。最后用 fixed 模式从 CLI 和网页复测，运行全量检查及 E2E。本轮未对用户日常数据库执行迁移。
+
+**开工前核对（2026-12-23）**　应用工厂已支持注入存储，聊天服务在回复前后分别登记、提交轮次。默认存储仍为内存。切换默认实现前需隔离 pytest 与 Playwright 的数据库路径，避免测试读取或污染日常会话。工具回传目前只产生文本和日志，需单独收集脱敏执行摘要。
+
+**实现和证据（2026-12-23）**　M4.1 [建库与升级](../backend/app/chat/database.py) 使用 001 会话和 002 工具两版 SQL。M4.2–3 [SQLite 存储](../backend/app/chat/sqlite_store.py) 已作为默认实现。M4.4 用请求上下文收集工具摘要，按请求分开记录失败与重试。仅支持单进程，数据库和备份含明文对话。进程中断前尚未提交的工具摘要不会恢复。
+
+**AI 已验收**　[SQLite 专项测试](../backend/tests/test_sqlite_store.py) 起初重开服务返回 404；实现后重放返回原请求 ID，未重复调用回复器。固定回复真实联调中，CLI 创建并发送第一条，Chrome 发送第二条，重启后网页重新登录恢复 4 条消息。CLI 同 ID 重放仍为 req_f23e85b4afdf416a，改文返回 INPUT_INVALID，临时库共 1 个会话、2 个轮次、4 条消息。全量脚本和 Playwright 通过，未调用真实模型，临时库及浏览器报告已清理。
+
+**用户验收**　2026-12-26 用户确认 M4 原功能亲测通过。以下复审修复由 AI 复测，尚无单独的用户复测反馈。
+
+**复审复测**　在不含容器文件的独立副本执行 `./scripts/check.sh` 和 `npm --prefix frontend run test:e2e`，后端 85、CLI 9、前端 54、E2E 4 项通过。首次全量检查发现已完成轮次的日志回归，恢复原提示并将迟到请求分开记录后通过。
+
+<a id="M4-check"></a>
+### M4 亲手验收（原功能用户验收通过）
+
+本机使用两个终端，从仓库根目录开始。只使用临时库与固定回复，不需要真实模型密钥。若尚未安装依赖，先在根目录运行 `./scripts/check.sh`。
+
+1. 在终端 A 创建私有临时目录并启动后端。记下打印的临时令牌，勿发到聊天中。预期看到 SQLite 初始化完成、版本 2，服务监听 18147。
+
+   ```bash
+   export MY_AGENT_RESPONDER_MODE=fixed
+   export MY_AGENT_ACCESS_TOKEN=$(openssl rand -hex 24)
+   export MY_AGENT_DB_PATH="$(mktemp -d)/m4.sqlite3"
+   echo "$MY_AGENT_ACCESS_TOKEN"
+   start_m4() {
+     (cd backend && .venv/bin/python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 18147)
+   }
+   start_m4
+   ```
+
+2. 在终端 B 运行下面命令，遇到 read 时粘贴临时令牌并按回车。将 read 单独执行，避免把后续脚本当成令牌。预期收到第 1 条固定回复。
+
+   ```bash
+   read -s MY_AGENT_ACCESS_TOKEN
+   ```
+
+   ```bash
+   export MY_AGENT_ACCESS_TOKEN
+   m4cli() { cli/.venv/bin/my-agent --base-url http://127.0.0.1:18147 "$@"; }
+   cid=$(m4cli new --title M4验收)
+   m4cli send "$cid" "重启验证" --client-message-id m4_1
+   ```
+
+3. 在 A 按 Ctrl+C，等进程退出后只运行 `start_m4`。在 B 执行以下命令。列表应有 M4验收，重放返回原请求 ID；同 ID 改文报 INPUT_INVALID，首次历史仍只有一问一答。换新 ID 后应收到第 2 条回复，历史变为四条。
+
+   ```bash
+   m4cli list
+   m4cli send "$cid" "重启验证" --client-message-id m4_1
+   m4cli send "$cid" "改文" --client-message-id m4_1
+   m4cli history "$cid"
+   m4cli send "$cid" "改文" --client-message-id m4_2
+   m4cli history "$cid"
+   ```
+
+4. 可在 B 运行 `MY_AGENT_API_PROXY_TARGET=http://127.0.0.1:18147 npm --prefix frontend run dev -- --host 127.0.0.1 --port 15178 --strictPort`。打开 http://127.0.0.1:15178，输入临时令牌，点击“进入会话”，选择“M4验收”，应看到相同的四条消息。Ctrl+C 停止网页服务。
+5. 根目录运行 `(cd backend && .venv/bin/python -m pytest tests/test_sqlite_store.py -v)`，预期 15 项通过。工具摘要写入故障时首次 500、历史为空，移除故障后同 ID 重试 200。
+   - 只复测本次修复可运行 `(cd backend && .venv/bin/python -m pytest tests/test_sqlite_store.py -k "database_unlock or late_failure or incomplete_schema or deferred_tool" -v)`，应为 7 项通过。使用临时库自动加读锁或写锁，提交失败返回 500，解锁后无须重启，重试返回 200、重放不重复写入，迟到的清理不影响新轮次。缺表、列或互斥索引时应拒绝启动，原轮次不被改写。可加 `--log-cli-level=INFO` 核对请求 ID 和轮次释放记录。
+6. 终端 A 按 Ctrl+C 停服，确认路径为本次新建的临时库后运行 `rm -i "$MY_AGENT_DB_PATH"` 并确认，再运行 `rmdir "$(dirname "$MY_AGENT_DB_PATH")"`。关闭两个终端。异常时提供步骤、预期、实际和 A 中的脱敏请求 ID，不发送令牌或数据库。
 
 ## M3 已确认方案与验收
 
@@ -91,7 +158,7 @@
 
 ## 运行与验证
 
-从仓库根目录执行 `./scripts/check.sh`，依次检查后端与 CLI 的依赖锁、Ruff 与 pytest，以及前端的 `npm ci`、oxlint、类型检查、Vitest 与生产构建。启动与联调按 [README 快速开始](../README.md#快速开始) 操作。服务端和 CLI 使用同一个私有随机值配置 `MY_AGENT_ACCESS_TOKEN`。内存存储随进程重启清空。
+从仓库根目录执行 `./scripts/check.sh`，依次检查后端与 CLI 的依赖锁、Ruff 与 pytest，以及前端的 `npm ci`、oxlint、类型检查、Vitest 与生产构建。启动与联调按 [README 快速开始](../README.md#快速开始) 操作。服务端和 CLI 使用同一个私有随机值配置 `MY_AGENT_ACCESS_TOKEN`。默认 SQLite 文件为 `backend/data/my-agent.sqlite3`，重启时保持路径不变。
 
 **M1.8 联调顺序**　运行 `health` 验证免认证访问，运行 `new` 取得会话 ID，再用 `send`、`history`、`list` 核对回复和顺序。进入 `chat` 验证切换会话、失败后 `/retry` 复用消息 ID、历史无重复。记录实际结果和未覆盖情况。
 
@@ -128,6 +195,9 @@ M3 复审问题已修复并通过本地复测，用户已反馈亲测通过。�
 | R-09 旧列表覆盖新会话 | 已修复，回归通过 | 12 月 18 日在 [App](../frontend/src/App.tsx) 统一手动刷新与后台同步的列表请求取消、递增请求序号与新建会话创建序号对账合并；[前端单测](../frontend/src/App.test.tsx) 覆盖手动刷新延迟与发送后后台同步延迟两种竞态，新建会话及当前选中项均完整保留 |
 | R-10 异常日志脱敏断言漏检 | 已修复 | [错误纠正用例](../backend/tests/test_time_tool.py#L94) 用 caplog 检查错误及恢复状态，断言无原始参数和敏感标记。注入两条标记后两个用例按预期失败，移除后全部通过 |
 | R-11 单轮工具调用数未限制 | 已修复 | [模型节点](../backend/app/agent/tool_graph.py#L27) 在执行前限制每轮最多 4 次，兼顾多时区查询及批次开销。5 次调用返回 502，工具零执行且历史为空，同 ID 重试 4 次调用成功 |
+| R-12 失败工具摘要写入阻止会话释放 | 已修复并复测 | 注入摘要写入失败后原本重试 409。失败路径使用保存点，保留轮次释放。故障解除后同 ID 重试 200，历史仅两条，失败摘要写入错误可查日志 |
+| R-13 锁库后会话持续冲突 | 已修复并复测 | 提交与失败清理均受阻时，解锁后原本持续 409。下一次发送前按原请求补记终态及摘要，读锁、写锁和迟到清理均已复测 |
+| R-14 缺表仍可启动 | 已修复并复测 | 版本正确但缺消息表时，原先启动成功、历史查询 500。迁移提交及恢复前核对关键表、列和运行态唯一索引，缺失时拒绝启动 |
 
 **复审建议（非阻塞）**
 - `--base-url`、`--timeout`、`-v` 只能写在子命令前，`my-agent health --timeout 5` 会被参数解析拒绝；可保持现状并在 README 说明，或支持子命令后置。
@@ -203,3 +273,9 @@ M3 复审问题已修复并通过本地复测，用户已反馈亲测通过。�
 | 2026-12-23 | 修复 R-10 与 R-11 | 修复前注入两条模拟标记仍通过，5 次调用返回 200。修复后注入准确触发 2 项失败，退出后 M3 12 项、后端共 70 项、Ruff 检查和格式校验通过。未调用真实模型，未重跑前端和 CLI | 待用户验收，按授权提交并创建 PR |
 | 2026-12-23 | M3 用户验收通过，完成提交前全量回归 | 用户确认亲测通过。AI 重跑 ./scripts/check.sh（后端 70、CLI 9、前端 54 项，静态检查与构建通过）和 Playwright 4 项，均通过。未调用真实模型 | 创建 PR 并检查 CI，暂不合并 |
 | 2026-12-23 | M3 提交并创建 [PR #22](https://github.com/djw123456789/my-agent/pull/22) | 已推送 feat/time-tool，功能提交 `49dac36`，确认目标为 main，PR 开放且未合并 | 核对最新 CI，按用户要求暂不合并 |
+| 2026-12-23 | M3 远端 CI 通过 | [Actions 51276067438](https://github.com/djw123456789/my-agent/actions/runs/51276067438) 对交接提交 `ba31a8f` 的 PR Title、Backend Checks 和 E2E Checks 全部成功 | PR #22 保持开放，等待合并授权 |
+| 2026-12-23 | M3 合并前检查与 M4 方案 | PR #22 指向 main，头提交 ba31a8f，三项 CI 通过，未见评论、审查记录或讨论线程。已核对存储协议和应用工厂 | 待用户确认合并范围及 M4 方案 |
+| 2026-12-23 | M3 合并并同步主干 | PR #22 已 squash 合并为 `7a4650e`，GitHub 确认 merged。与 `ba31a8f` 的文件树差异为空，已快进 main 并核实本地与远端功能分支均已删除 | M4 方案待确认，尚未编码 |
+| 2026-12-23 | M4 开工前核对 | main 基线 7a4650e，Python sqlite3 使用 SQLite 3.53.2。test_chat_api.py、test_time_tool.py 共 23 项通过，未创建或迁移数据库 | 确认范围后建分支，测试先行 |
+| 2026-12-23 | M4.1–4 SQLite 持久化、迁移备份、事务恢复与工具摘要 | 分支 feat/sqlite-persistence。修复 R-12 后 ./scripts/check.sh 后端 78、CLI 9、前端 54 项及构建通过，Playwright 4 项通过，跨进程联调通过，未提交 | 待用户亲测、复审和 PR 授权 |
+| 2026-12-26 | M4 用户验收与复审修复 | 用户确认亲测通过。R-13、R-14 已修复，新增 7 个用例，独立 M4 全量 152 项通过，未调用真实模型 | 按授权推送、创建 PR，检查通过后合并 |

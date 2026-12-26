@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from app.agent.responder import Responder
 from app.chat.models import Conversation, Message, Turn, TurnStatus
 from app.chat.store import ConversationStore
+from app.chat.tool_trace import ToolSummary, tool_trace
 from app.errors import (
     AppError,
     InputInvalidError,
@@ -37,10 +38,21 @@ class TurnResult:
     replayed: bool
 
 
+@dataclass(frozen=True)
+class PendingFailure:
+    """存储暂不可写时保留原请求的终态和工具摘要，不缓存会话正文。"""
+
+    turn_id: str
+    request_id: str
+    status: TurnStatus
+    error_code: str
+    tools: list[ToolSummary]
+
+
 class ChatService:
     """对话核心业务服务。
 
-    事务边界设计（兼容内存锁与后续 SQLite 持久化）：
+    事务边界设计（兼容内存锁与 SQLite 持久化）：
     1. ``store.begin_turn`` 作为独立短事务完成幂等校验并将轮次置为 ``running``；
     2. ``responder.reply`` 外部调用期间不持有任何存储锁或数据库事务，跨会话可并发执行；
     3. ``store.complete_turn`` 作为独立原子短事务一次性写入双端消息并将轮次置为 ``completed``；
@@ -61,6 +73,7 @@ class ChatService:
         self._responder = responder
         self._max_input_chars = max_input_chars
         self._reply_timeout_seconds = reply_timeout_seconds
+        self._pending_failures: dict[str, PendingFailure] = {}
 
     def create_conversation(self, title: str | None = None) -> Conversation:
         """创建新会话。"""
@@ -93,6 +106,10 @@ class ChatService:
         )
         self._validate_text(text)
 
+        # 仅对确定已失败的请求补写终态。进程重启则由数据库启动恢复。
+        if conversation_id in self._pending_failures:
+            self._release_pending(conversation_id)
+
         begin = self._store.begin_turn(
             conversation_id=conversation_id,
             client_message_id=client_message_id,
@@ -115,6 +132,7 @@ class ChatService:
                 replayed=True,
             )
 
+        trace_token = tool_trace.set([])
         try:
             history = self._store.list_messages(conversation_id)
             reply_text, elapsed_ms = await self._generate_reply(
@@ -130,10 +148,10 @@ class ChatService:
                 turn.id,
                 conversation_id,
             )
-            self._safe_fail_turn(turn.id, TurnStatus.INTERRUPTED, "CANCELLED")
+            self._safe_fail_turn(turn, TurnStatus.INTERRUPTED, "CANCELLED")
             raise
         except AppError as exc:
-            self._safe_fail_turn(turn.id, TurnStatus.FAILED, exc.code)
+            self._safe_fail_turn(turn, TurnStatus.FAILED, exc.code)
             raise
         except Exception as exc:
             logger.error(
@@ -142,8 +160,10 @@ class ChatService:
                 conversation_id,
                 type(exc).__name__,
             )
-            self._safe_fail_turn(turn.id, TurnStatus.FAILED, AppError.code)
+            self._safe_fail_turn(turn, TurnStatus.FAILED, AppError.code)
             raise AppError() from None
+        finally:
+            tool_trace.reset(trace_token)
 
         turn.status = TurnStatus.COMPLETED
         logger.info(
@@ -207,17 +227,38 @@ class ChatService:
         elapsed_ms = (time.perf_counter() - started_at) * 1000
         return reply_text, elapsed_ms
 
-    def _safe_fail_turn(self, turn_id: str, status: TurnStatus, error_code: str) -> None:
-        """尽力条件释放运行中的轮次；若存储层自身再次报错则记录日志而不掩盖原异常。"""
+    def _safe_fail_turn(self, turn: Turn, status: TurnStatus, error_code: str) -> None:
+        """优先保留原业务错误，只有终态写入失败才推迟释放。"""
         try:
-            self._store.fail_turn(turn_id, status, error_code)
+            self._store.fail_turn(turn.id, status, error_code, request_id=turn.request_id)
         except Exception as exc:
+            self._pending_failures[turn.conversation_id] = PendingFailure(
+                turn.id, turn.request_id, status, error_code, list(tool_trace.get() or [])
+            )
             logger.error(
-                "条件释放运行中轮次失败 turn_id=%s target_status=%s exc_type=%s",
-                turn_id,
+                "轮次释放延迟 turn_id=%s target_status=%s exc_type=%s",
+                turn.id,
                 status,
                 type(exc).__name__,
             )
+
+    def _release_pending(self, conversation_id: str) -> None:
+        """补写只匹配原请求，成功或确认已结束后才移除记录。"""
+        pending = self._pending_failures[conversation_id]
+        token = tool_trace.set(pending.tools)
+        try:
+            changed = self._store.fail_turn(
+                pending.turn_id, pending.status, pending.error_code, request_id=pending.request_id
+            )
+        except Exception as exc:
+            logger.error(
+                "轮次释放仍失败 turn_id=%s exc_type=%s", pending.turn_id, type(exc).__name__
+            )
+            raise AppError() from None
+        finally:
+            tool_trace.reset(token)
+        del self._pending_failures[conversation_id]
+        logger.info("轮次释放复核完成 turn_id=%s changed=%s", pending.turn_id, changed)
 
     def _validate_text(self, text: str) -> None:
         """校验用户输入非空白且未超过服务端字符数上限。"""

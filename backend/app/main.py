@@ -20,7 +20,8 @@ from app.api.errors import register_error_handlers
 from app.api.middleware import request_context_middleware
 from app.api.routes import api_router, health_router
 from app.chat.service import ChatService
-from app.chat.store import ConversationStore, InMemoryConversationStore
+from app.chat.sqlite_store import SQLiteConversationStore
+from app.chat.store import ConversationStore
 from app.config import Settings, get_settings
 from app.logging_config import setup_logging
 
@@ -45,7 +46,7 @@ def create_app(
     所有核心依赖均支持外部注入，便于测试替换配置、会话存储或回复生成器。
 
     :param settings: 可选配置对象；未传入时从环境变量或 ``.env`` 加载。
-    :param store: 可选会话存储实现；默认使用内存存储。
+    :param store: 可选会话存储实现；默认使用 SQLite 存储。
     :param responder: 可选回复生成器实现；默认按 ``responder_mode`` 组装真实或固定回复生成器。
     :return: 组装完毕的 FastAPI 应用实例。
     """
@@ -63,7 +64,14 @@ def create_app(
         resolved_settings.reply_timeout_seconds,
     )
 
-    resolved_store = store or InMemoryConversationStore()
+    app = FastAPI(
+        title="My Agent API",
+        version=__version__,
+        lifespan=lifespan,
+    )
+    resolved_store = (
+        store if store is not None else SQLiteConversationStore(resolved_settings.db_path)
+    )
     if responder is not None:
         resolved_responder = responder
     elif resolved_settings.responder_mode == "fixed":
@@ -79,11 +87,6 @@ def create_app(
         reply_timeout_seconds=resolved_settings.reply_timeout_seconds,
     )
 
-    app = FastAPI(
-        title="My Agent API",
-        version=__version__,
-        lifespan=lifespan,
-    )
     app.state.settings = resolved_settings
     app.state.chat_service = chat_service
 

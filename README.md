@@ -46,6 +46,14 @@ uv sync --locked
 uv run uvicorn app.main:create_app --factory --reload --port 8000
 ```
 
+**会话存储**
+
+默认在 `backend/data/my-agent.sqlite3` 保存会话、轮次、消息和工具摘要，可用 `MY_AGENT_DB_PATH` 指向持久卷上的文件。相对路径以服务启动目录为准。每个库只运行一个服务实例和一个 worker。数据库及备份含明文聊天内容，应放在仅本人可访问的目录，避免提交或公开。旧版进程内的历史不会自动迁入。
+
+启动时依次执行版本化 SQL，升级已有库前会在同目录生成 `.v版本.随机值.bak` 快照，恢复至内存并检查完整性。遇到未知库、过高版本或迁移错误时停止启动。回退前停服并保留当前库及旁路文件，再把备份复制到新路径，用匹配版本的服务指定该路径启动，核对会话和消息。备份之后的写入需要单独处理。
+
+重启后已完成消息可按原 ID 和正文重放。中断的请求需显式重试，提交前已发生的模型调用可能再次执行。工具摘要随轮次结束写入，进程异常退出前尚未提交的摘要不保留。详见 [M4 验收步骤](docs/PROJECT.md#M4-check)。
+
 **按时区查询时间**
 
 在 `llm` 模式下，请选择支持 OpenAI 兼容工具调用的模型。在网页或 CLI 中询问“上海现在几点？”，按请求 ID 查看后端日志中的 `tool=get_current_time` 和 `status=ok`。工具返回当地时间、UTC 偏移量和 IANA 时区名。自定义系统提示时，请保留查询当前时间需使用工具的要求。
@@ -114,7 +122,7 @@ npm run dev
 
 前端单独检查命令：`npm run lint`、`npm run typecheck`、`npm run test`、`npm run build`（已在 `./scripts/check.sh` 中统一执行）。
 
-轻量端到端测试使用 Playwright（单浏览器 Chromium，1 worker），自动在 `8010` 启动临时内存后端并在 `5174` 启动 Vite 开发服务，无需手动启动服务或配置 `backend/.env`：
+轻量端到端测试使用 Playwright（单浏览器 Chromium，1 worker），自动在 `8010` 启动独立 SQLite 后端（测试库位于 frontend/test-results）并在 `5174` 启动 Vite 开发服务，无需手动启动服务或配置 `backend/.env`：
 
 ```bash
 npm --prefix frontend run test:e2e

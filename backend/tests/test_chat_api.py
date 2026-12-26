@@ -368,9 +368,11 @@ class FaultInjectingStore:
             raise RuntimeError("post-commit result assembly error POST_COMMIT_SECRET")
         return saved
 
-    def fail_turn(self, turn_id: str, status, error_code: str) -> bool:
+    def fail_turn(
+        self, turn_id: str, status, error_code: str, *, request_id: str | None = None
+    ) -> bool:
         """委托条件更新轮次失败状态。"""
-        return self._inner.fail_turn(turn_id, status, error_code)
+        return self._inner.fail_turn(turn_id, status, error_code, request_id=request_id)
 
     def get_turn_messages(self, turn_id: str) -> tuple[Message, Message]:
         """委托读取已完成轮次的消息对。"""

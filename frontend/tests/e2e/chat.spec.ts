@@ -7,7 +7,7 @@ import {
   type Page,
 } from '@playwright/test'
 
-// 须与 playwright.config.ts 中的 E2E_ACCESS_TOKEN 保持一致（仅本地/CI 临时内存后端使用）。
+// 须与 playwright.config.ts 中的 E2E_ACCESS_TOKEN 保持一致（仅本地/CI 临时 SQLite 后端使用）。
 const E2E_TOKEN = 'e2e-playwright-token-20261221-9f4c2a7b'
 const WRONG_TOKEN = 'e2e-wrong-token-20261221-00000000'
 const MAX_INPUT_CHARS = 4000
