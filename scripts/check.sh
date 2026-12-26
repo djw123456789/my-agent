@@ -73,10 +73,22 @@ run_frontend_checks() {
   log_info "${label} 质量检查通过"
 }
 
+# 沿用后端的锁定工具链，脚本测试不登录仓库也不需要运行 Docker。
+run_script_checks() {
+  local scripts_dir="${REPO_ROOT}/scripts"
+  local backend_dir="${REPO_ROOT}/backend"
+  log_info "开始镜像交付脚本检查"
+  uv --directory "${backend_dir}" run --locked ruff check --config pyproject.toml "${scripts_dir}"
+  uv --directory "${backend_dir}" run --locked ruff format --config pyproject.toml --check "${scripts_dir}"
+  uv --directory "${backend_dir}" run --locked python -m unittest discover -s "${scripts_dir}" -p 'test_*.py'
+  log_info "镜像交付脚本检查通过"
+}
+
 # 主入口：按模块依次运行当前仓库的全部基础质量门禁。
 main() {
   log_info "启动仓库基础检查 repo_root=${REPO_ROOT}"
   run_uv_project_checks "backend" "${REPO_ROOT}/backend"
+  run_script_checks
   run_uv_project_checks "cli" "${REPO_ROOT}/cli"
   run_frontend_checks "frontend" "${REPO_ROOT}/frontend"
   log_info "全部基础检查通过"

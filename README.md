@@ -36,7 +36,25 @@ python3 scripts/check_image.py my-agent:local
 
 - 可由宿主环境变量 `MY_AGENT_IMAGE`、`MY_AGENT_ENV_FILE`、`MY_AGENT_PORT` 指定镜像、私有配置文件和本机端口。宿主端口仅绑定 127.0.0.1。容器的数据库固定在命名卷 `chat-data` 的 `/data/my-agent.sqlite3`，不会导入宿主开发库。
 - 重建使用 `docker compose up -d --force-recreate --wait --pull never`。保持项目名不变以复用同一卷。停止用 `docker compose down`，加 `--volumes` 会删除历史。日志用 `docker compose logs --tail 40 agent`。
-- 本地构建默认修订标签为 local。CI 传入 VCS_REF 写入提交 SHA，只验证构建和启动，未自动发布。手动验证与清理见 [M5.1 验收](docs/PROJECT.md#M5-check)。
+- 本地构建默认修订标签为 local。普通 CI 传入 VCS_REF 写入提交 SHA，只检查构建和运行。手动验证与清理见 [M5.1 验收](docs/PROJECT.md#M5-check)。
+
+### 演练和发布版本镜像
+
+需要 Python 3.12+、Docker Buildx 和 Compose。从仓库根目录执行以下命令，只在本机构建和验证。请从干净的代码版本演练，脚本按传入的提交号写入标签，不会切换工作区。示例使用 AMD64，ARM 服务器可选 `linux/arm64`。
+
+```bash
+python3 -m unittest discover -s scripts -p 'test_*.py'
+python3 scripts/release_image.py build v0.1.0 --repository djw123456789/my-agent \
+  --revision "$(git rev-parse HEAD)" --platform linux/amd64
+```
+
+看到「本地镜像检查通过」后，可按输出中的候选镜像名复查或清理。脚本会清理临时容器和测试卷，保留候选镜像。版本应与前后端项目版本、服务 `/health` 返回值一致。完整异常复测见 [M5.2 验收](docs/PROJECT.md#M52-check)。
+
+[Release image 工作流](.github/workflows/release.yml) 合入默认分支后，在 GitHub 的 Actions 中选择 **Release image → Run workflow**。选择 `main`、发行版本及单个目标平台。默认不勾选发布，先核对该提交的主干 CI，再构建并验证。普通 PR 和推送不会发布。
+
+经授权并确认同名包未公开后，才勾选发布。每个版本只选一种架构。发布作业在同一运行机上构建并检查镜像，使用 GitHub 短期令牌访问 `ghcr.io/djw123456789/my-agent`。先推送 `sha-<完整提交号>`，按远端摘要回拉并复验。确认提交标签未变、版本标签仍空闲后，才推送 `v0.1.0` 并核对两者的摘要。检查与写入之间仍有时间差，请勿并行手工改写同名标签。
+
+以作业摘要中的「回拉复验通过」和 `ghcr.io/…@sha256:…` 为依据。中断后先核对包的可见性、标签和作业记录。若仅有提交标签，重试会保留它，只有回拉镜像与本次检查的镜像 ID 一致且复验通过才补写版本。版本已存在、构建不同或摘要异常时停止，禁止直接覆盖或部署。发布流程不创建 Git 标签，不连接服务器。
 
 ## 快速开始
 
@@ -46,7 +64,7 @@ python3 scripts/check_image.py my-agent:local
 ./scripts/check.sh
 ```
 
-该脚本会依次对 `backend/` 与 `cli/` 校验 `uv.lock` 锁文件一致性、执行 `ruff check` 静态规范检查、`ruff format --check` 格式校验以及 `pytest` 单元测试；并对 `frontend/` 按 `package-lock.json` 安装依赖后执行 `oxlint`、TypeScript 类型检查、Vitest 与生产构建。
+该脚本检查后端与 CLI 的依赖锁、Ruff 规范、格式和 pytest 用例，复用后端工具链检查交付脚本并运行离线发布测试。前端按 `package-lock.json` 安装依赖，执行 oxlint、TypeScript 类型检查、Vitest 与生产构建。基础检查不需要 Docker 或镜像仓库令牌。
 
 ### 2. 本地启动后端服务
 

@@ -1,14 +1,14 @@
 # My Agent 开发进度与 AI 交接
 
-**最后更新 2026-12-26（北京时间） · M4 已合并。M5.1 用户亲测通过，复审修复 R-15，本地全量与镜像重建检查通过。未发布镜像或上线。**
+**最后更新 2026-12-26（北京时间） · M5.2 本地演练用户验收通过，复审修复 R-16、R-17 后 182 项回归通过。待 PR、合并和远端仅验证运行，未上传 GHCR 或部署。**
 
 任何接手本项目的 AI 都必须阅读并持续维护本文件。这里集中记录当前进度和下一步，技术决策见 [架构与工程规范](ARCHITECTURE.md)，运行命令见 [README](../README.md)，AI 操作规则见 [AGENTS.md](../AGENTS.md)。
 
 ## 现在从哪里接手
 
 - **目标**　参考 nanobot 开发个人 AI 助手。用户通过终端和网页对话，助手能调用模型和工具、保存会话，最终以 Docker 镜像在 Linux 服务器上线并演练回退。用户的学习目标是亲自经历每一步工程迭代。
-- **工作现场**　M4 [PR #23](https://github.com/djw123456789/my-agent/pull/23) 已合并为 `de0d479`，与测试分支文件树一致。M5.1 `feat/docker-local` 从该合并点独立提交。保留 12 月 22、23、25 日已有审计日志变更。
-- **下一项任务**　M5.1 按授权推送并创建 PR，标题、基础、E2E、镜像检查通过后 squash 合并。随后规划 M5.2 的镜像仓库、版本标签与摘要核验，明确部署环境和数据回退方案。
+- **工作现场**　当前 `feat/image-release` 基于 `fe469e9`。M4 [PR #23](https://github.com/djw123456789/my-agent/pull/23)、M5.1 [PR #24](https://github.com/djw123456789/my-agent/pull/24) 已合入主干。M5.2 复审与本地回归已完成，提交时只纳入本模块文件和当日成对日志，保留 12 月 22、23、25 日的原有日志差异。
+- **下一项任务**　用户已授权提交、推送、建 PR、合并和合并后仅验证。检查 PR 四项 CI 和审查意见，合并后核对主干三项 CI，再从 `main` 手动运行 `v0.1.0`、默认 `linux/amd64`、`publish=false`，核对 verify 通过、publish 跳过。未授权向 GHCR 写入或部署。
 
 ## 路线与验收
 
@@ -29,7 +29,52 @@
 | M2 | 真实模型 | 已通过 PR #21 合并为 `cddebe8`：三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过，backend 58 项、cli 9 项、frontend 54 项、Playwright E2E 4 项通过；单次真实 `deepseek-flash` 联调 200 OK（`req_66050a4a7217496a`，`total_tokens=76`，历史与日志脱敏核对通过） |
 | M3 | LangGraph 工具调用 | 12 项离线测试通过，R-10 与 R-11 已修复，用户验收通过。PR #22 三项 CI 通过，已合入 main（`7a4650e`），线上模型未验证 |
 | M4 | SQLite 持久化 | 用户亲测通过，R-13、R-14 已修复，SQLite 专项 15 项通过。PR #23 三项 CI 通过，已合入 main（`de0d479`） |
-| M5 | Docker 与服务器上线 | M5.1 用户亲测通过，R-15 已修复，160 项测试及本地镜像重建验证通过。待远端 CI，未发布镜像、部署 Linux 或演练跨版本回退 |
+| M5 | Docker 与服务器上线 | M5.1 通过 PR #24 合并为 `fe469e9`。M5.2 本地演练用户验收通过，R-16、R-17 已修复并通过 182 项回归。待 PR、主干 CI 与仅验证运行，未发布或部署 |
+
+## M5.2 镜像发布
+
+**基线**　远端 `main` 为 `fe469e9`，[主干 CI](https://github.com/djw123456789/my-agent/actions/runs/51894107158) 的基础检查、浏览器端到端、镜像检查均通过。仓库没有 `v*` Git 标签，前后端版本均为 `0.1.0`。现有 [CI](../.github/workflows/ci.yml) 只构建和测试，本机 `my-agent:m5-local` 是修订值为 `local` 的 ARM64 镜像。Git 标签、镜像标签和仓库摘要是三个独立的记录。
+
+**本地实现**　[手动工作流](../.github/workflows/release.yml) 与 [发布脚本](../scripts/release_image.py) 已实现。仓库暂按个人账号下的私有 GHCR 设计，版本与应用一致。本机已分别验证两种架构。每次发行仅选择一种平台，实际目标服务器、包可见性和发布授权仍待用户确认。
+
+1. 在 GitHub Actions 由维护者手动选择 `main`、发行版本和平台（默认 `linux/amd64`，可选 `linux/arm64`），默认只验证。[手动触发](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch) 后锁定完整提交号，检查该提交在主干的 CI 结果及版本一致性。PR、普通推送、非主干或未通过检查的提交不发布。
+2. 复用 [Dockerfile](../Dockerfile) 与 [镜像检查脚本](../scripts/check_image.py)，按目标架构构建一次，写入来源、提交和版本。核对架构和修订标签，使用临时配置、固定回复和独立卷验证页面、鉴权、容器重建、历史与重放。任一检查失败即停止。
+3. 候选仓库为 `ghcr.io/djw123456789/my-agent`，建议首版私有。仅获发布授权后在发布作业用短期令牌登录。先核对包可见性，若 `v0.1.0` 已存在则停止。`sha-<完整提交号>` 不存在时推送已测试的镜像，已存在时保留原引用。已有包须先核实可见性，[公开后无法改回私有](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)。
+4. 按提交标签的[清单摘要回拉](https://docs.docker.com/reference/cli/docker/image/pull/#pull-an-image-by-digest-immutable-identifier)，核对镜像 ID、标签和平台，重新验证服务版本、重建及重放。复核包可见性、提交摘要未变且版本仍空闲后，才写版本标签，并确认两标签均指向已复验的摘要。中断后只允许同一构建复验通过再补写版本。记录已写引用与复验结论，失败时不得部署。工作流按仓库串行运行，外部写入仍可能发生在检查与推送之间，禁止并行手改同名标签。
+5. Linux 服务器部署、持久卷、备份和跨版本回退另行验收。当前没有目标主机架构证据，本机 Buildx 支持 AMD64 和 ARM64，不能据此判断服务器架构。
+
+**AI 首轮验收（2026-12-26）**　测试先确认缺少发布模块及运行版本校验，再实现流程。[脚本单测](../scripts/test_release_image.py) 已加入 `./scripts/check.sh`。基础检查、构建及 Playwright 均通过，后端 93、交付脚本 18、CLI 9、前端 54、E2E 4，共 178 项。actionlint 1.7.12 检查两个工作流通过。用真实主干 CI 记录 #51894107158 测试通过，失败记录、错误版本和缺令牌的发布入口均被拦截。
+
+- 在 Mac 上用两组独立的本机临时仓库路径验证同一个候选版本。每组两个标签的清单摘要一致，按摘要回拉后应用版本、鉴权、历史和重放正常，再次写入相同标签被拒绝。AMD64 复验请求 `req_22a8fdfeb63744fa`，ARM64 复验请求 `req_2d4ce92c707141b1`。Apple Silicon 环境的 Docker 守护进程与宿主回环口分离，本次在虚拟机内做了临时回环转发。
+- 故意要求镜像返回 `0.2.0` 时检查失败并移除临时卷，恢复 `0.1.0` 后成功（`req_151895db02ad4063`）。已清理本次测试容器、镜像标签和卷，原 `my-agent:m5-local` 保留。真实模型调用 0 次。
+- **验证边界**　实际标签写入只发生在回环测试仓库。包可见性由离线样本验证。匿名 GitHub API 限流后，正式发布改为用短期令牌检查可见性，不向镜像检查子进程传递该令牌。未在线运行新工作流、验证 GHCR 认证或创建 Git 标签。404 只能说明接口未列出同名包，首发前需核对包设置。本机清单摘要不可当作服务器部署引用。
+
+**用户验收（2026-12-26）**　用户明确反馈 M5.2 本地发布演练已亲测通过。下述复审修复由 AI 复测，用户尚未单独复测新增场景。
+
+**AI 复审与复测（2026-12-26）**　旧流程新增 4 项故障用例均失败。调整版本写入时机和中断恢复后，`./scripts/check.sh` 与 `npm --prefix frontend run test:e2e` 通过，后端 93、脚本 22、CLI 9、前端 54、E2E 4，共 182 项。ARM64 回环仓库故意使用错误服务版本，确认失败后只存在提交标签。恢复正确版本后重试按原摘要回拉、重建及重放成功（`req_05888851ae1e4d79`），只补写版本，第三次发布被拒。可见性使用离线样本，已清理临时仓库、镜像、容器和卷，未调用真实模型。
+
+<a id="M52-check">
+### M5.2 亲手验收（原流程用户验收通过，新增故障场景待用户复测）
+
+1. 从仓库根目录打开一个终端，准备 Python 3.12+ 和已启动的 Docker Desktop（Buildx、Compose）。本地演练不需要登录 GHCR 或真实模型密钥。运行 `python3 -B -m unittest discover -s scripts -p 'test_*.py' -v`，预期 22 项 `OK`。 单独复测本轮修复可运行 `python3 -B -m unittest discover -s scripts -p 'test_release_image.py' -k failed_smoke -k concurrent_version -k changed_commit_tag -k different_build -v`。预期 4 项通过，覆盖复验失败后重试、版本被占用、提交标签变化和不同构建，模拟仓库不发生网络写入。
+2. 先试错误版本。下列命令应在构建前提示「输入版本与前后端项目版本不一致」，不创建容器或上传数据。
+
+   ```bash
+   sha=$(git rev-parse HEAD)
+   platform=linux/amd64
+   python3 scripts/release_image.py build v0.2.0 --repository djw123456789/my-agent --revision "$sha" --platform "$platform"
+   ```
+
+3. 同一终端运行正确版本。预期看到首页、资源、健康检查和 401 通过，重建后历史两条、幂等重放通过，最后输出本地镜像 ID。选 ARM64 时从第 2 步改为 `platform=linux/arm64`。
+
+   ```bash
+   python3 scripts/release_image.py build v0.1.0 --repository djw123456789/my-agent --revision "$sha" --platform "$platform"
+   image="my-agent:candidate-$sha-${platform#linux/}"
+   docker image inspect "$image" --format '{{.Os}}/{{.Architecture}} {{json .Config.Labels}}'
+   ```
+
+4. 检查输出包含所选平台、`v0.1.0` 和同一完整提交 SHA。可用 `DOCKER_DEFAULT_PLATFORM="$platform" python3 scripts/check_image.py "$image" --expected-version 0.2.0` 复现运行版本不符，再换成 `0.1.0` 复测。错误时查看终端自动打印的容器日志，仅反馈步骤和脱敏请求 ID。脚本自动移除测试容器和卷，确认候选镜像为本次所建后可用 `docker image rm "$image"` 清理。
+5. **后续远端验收**　工作流合入默认分支并确认主干 CI 通过后，在 Actions → Release image → Run workflow 选择 main、实际版本和目标平台。首次保留发布选项未勾选，预期 verify 通过、publish 跳过。只有另获发布授权才勾选，核对作业摘要、包可见性、两标签和远端回拉结果。
 
 ## M5.1 本地容器交付
 
@@ -40,6 +85,8 @@
 **用户验收**　2026-12-26 用户确认 M5.1 原功能亲测通过。R-15 修复由 AI 复测，尚无单独的用户复测反馈。
 
 **复审复测**　原先缺少首页引用的脚本时，首页 200、脚本 404。新增 5 项异常测试先失败，修复后页面专项 8 项通过。`./scripts/check.sh` 和 Playwright 通过，后端 93、CLI 9、前端 54、E2E 4 项。重建 `my-agent:m5-local` 后镜像检查通过（`req_72c1a3738b01445d`），Chrome 与 CLI 联调重建后各可见四条历史，页面异常 0、UID 10001。已清理一次性卷、容器和 E2E 报告，未调用真实模型。
+
+**合并复核**　在无网络的只读容器内，用临时副本分别移走实际 JS 和 CSS。两次启动都在创建数据库前停止，还原文件后启动成功。远端 [PR 检查](https://github.com/djw123456789/my-agent/actions/runs/51893943077) 的镜像重建及重放成功（`req_bb5767475a5c4815`）。[主干检查](https://github.com/djw123456789/my-agent/actions/runs/51894107158) 通过，PR 标题检查仅适用于 PR 事件。
 
 <a id="M5-check"></a>
 ### M5.1 亲手验收（原功能用户验收通过）
@@ -142,7 +189,7 @@
 
 4. 可在 B 运行 `MY_AGENT_API_PROXY_TARGET=http://127.0.0.1:18147 npm --prefix frontend run dev -- --host 127.0.0.1 --port 15178 --strictPort`。打开 http://127.0.0.1:15178，输入临时令牌，点击“进入会话”，选择“M4验收”，应看到相同的四条消息。Ctrl+C 停止网页服务。
 5. 根目录运行 `(cd backend && .venv/bin/python -m pytest tests/test_sqlite_store.py -v)`，预期 15 项通过。工具摘要写入故障时首次 500、历史为空，移除故障后同 ID 重试 200。
-   - 只复测本次修复可运行 `(cd backend && .venv/bin/python -m pytest tests/test_sqlite_store.py -k "database_unlock or late_failure or incomplete_schema or deferred_tool" -v)`，应为 7 项通过。使用临时库自动加读锁或写锁，提交失败返回 500，解锁后无须重启，重试返回 200、重放不重复写入，迟到的清理不影响新轮次。缺表、列或互斥索引时应拒绝启动，原轮次不被改写。可加 `--log-cli-level=INFO` 核对请求 ID 和轮次释放记录。
+   - 只复测本次修复可运行 `(cd backend && .venv/bin/python -m pytest tests/test_sqlite_store.py -k "database_unlock or late_failure or incomplete_schema or deferred_tool" -v)`，应为 7 项通过。使用临时库自动加读锁或写锁，提交失败返回 500，解锁后无须重启，重试返回 200、重放不重复写入，迟到的清理不影响新轮次。缺表、列或互斥索引时应拒绝启动，原轮次不被改写。只观察加锁与解锁可运行 `(cd backend && .venv/bin/python -m pytest tests/test_sqlite_store.py -k database_unlock -v --log-cli-level=INFO)`。预期 2 项通过，日志先出现「轮次释放延迟」和 500，解锁后出现「轮次释放复核完成」和 200。
 6. 终端 A 按 Ctrl+C 停服，确认路径为本次新建的临时库后运行 `rm -i "$MY_AGENT_DB_PATH"` 并确认，再运行 `rmdir "$(dirname "$MY_AGENT_DB_PATH")"`。关闭两个终端。异常时提供步骤、预期、实际和 A 中的脱敏请求 ID，不发送令牌或数据库。
 
 ## M3 已确认方案与验收
@@ -205,7 +252,7 @@
 
 ## 运行与验证
 
-从仓库根目录执行 `./scripts/check.sh`，依次检查后端与 CLI 的依赖锁、Ruff 与 pytest，以及前端的 `npm ci`、oxlint、类型检查、Vitest 与生产构建。启动与联调按 [README 快速开始](../README.md#快速开始) 操作。服务端和 CLI 使用同一个私有随机值配置 `MY_AGENT_ACCESS_TOKEN`。默认 SQLite 文件为 `backend/data/my-agent.sqlite3`，重启时保持路径不变。
+从仓库根目录执行 `./scripts/check.sh`，依次检查后端与 CLI 的依赖锁、Ruff 与 pytest、交付脚本的 Ruff 与离线测试，以及前端的 `npm ci`、oxlint、类型检查、Vitest 与生产构建。启动与联调按 [README 快速开始](../README.md#快速开始) 操作。服务端和 CLI 使用同一个私有随机值配置 `MY_AGENT_ACCESS_TOKEN`。默认 SQLite 文件为 `backend/data/my-agent.sqlite3`，重启时保持路径不变。
 
 **M1.8 联调顺序**　运行 `health` 验证免认证访问，运行 `new` 取得会话 ID，再用 `send`、`history`、`list` 核对回复和顺序。进入 `chat` 验证切换会话、失败后 `/retry` 复用消息 ID、历史无重复。记录实际结果和未覆盖情况。
 
@@ -246,6 +293,8 @@ M3 复审问题已修复并通过本地复测，用户已反馈亲测通过。�
 | R-13 锁库后会话持续冲突 | 已修复并复测 | 提交与失败清理均受阻时，解锁后原本持续 409。下一次发送前按原请求补记终态及摘要，读锁、写锁和迟到清理均已复测 |
 | R-14 缺表仍可启动 | 已修复并复测 | 版本正确但缺消息表时，原先启动成功、历史查询 500。迁移提交及恢复前核对关键表、列和运行态唯一索引，缺失时拒绝启动 |
 | R-15 构建资源缺失仍返回健康 | 已修复并复测 | 启动时解析首页直接引用的脚本、样式及模块预加载文件，检查静态目录范围和非空内容。无入口脚本或资源缺失时在打开数据库前报错退出 |
+| R-16 复验失败仍占用版本标签 | 已修复并复测 | 先回拉并复验提交标签，再推版本。仅提交标签已写入时可用同一镜像重试，另一构建会被拒。ARM64 回环仓库验证通过 |
+| R-17 复验期间标签被改写 | 已修复并复测 | 推版本前重新检查提交摘要与版本占用，推后再次比对两标签。两种并发变更用例已通过。外部写入与检查不具备原子性，禁止并行手改 |
 
 **复审建议（非阻塞）**
 - `--base-url`、`--timeout`、`-v` 只能写在子命令前，`my-agent health --timeout 5` 会被参数解析拒绝；可保持现状并在 README 说明，或支持子命令后置。
@@ -330,3 +379,7 @@ M3 复审问题已修复并通过本地复测，用户已反馈亲测通过。�
 | 2026-12-26 | M4 用户验收与复审修复 | 用户确认亲测通过。R-13、R-14 已修复，新增 7 个用例，独立 M4 全量 152 项通过，未调用真实模型 | 按授权推送、创建 PR，检查通过后合并 |
 | 2026-12-26 | M4 PR #23 合并 | 头提交 `89dbe8f`，三项 CI 通过，无待处理审查。已 squash 合并为 `de0d479`，核对文件树一致并快进本地主干 | M5.1 从此基线独立交付 |
 | 2026-12-26 | M5.1 用户验收与复审修复 | 用户确认亲测通过。R-15 已修复，160 项本地测试、镜像检查及 Chrome 与 CLI 重建验证通过，未发布 | 推送、创建 PR，远端四项检查通过后合并 |
+| 2026-12-26 | M5.1 PR #24 合并并同步主干 | 头提交 `047c34b`，PR 标题、基础、E2E、镜像检查通过，无待处理审查。已 squash 合并为 `fe469e9`，文件树一致。本地与远端 main 同步。两次合并后的主干 CI 均通过，未发布或部署 | 确认 M5.2 镜像仓库、标签、摘要与授权范围 |
+| 2026-12-26 | M5.2 发布前方案评审 | 核对远端 main、M5.1 通过的三项主干检查、应用版本和 Docker 平台。拟采用 GHCR 手动发布，未修改 CI、创建标签或上传镜像 | 核对构建证据，确认仓库、架构和授权范围 |
+| 2026-12-26 | M5.2 手动发布流程与本机回拉演练 | feat/image-release 新增发布流程和 18 项脚本测试。178 项回归及 actionlint 通过。AMD64、ARM64 各自的回环仓库回拉、重建与重名拒绝均通过。未提交、未写入 GHCR、未部署 | 用户验收与复审，确认发布参数及授权，合并后先运行只验证模式 |
+| 2026-12-26 | M5.2 用户验收与发布复审 | 用户亲测本地流程通过。新增 4 项故障测试先失败后通过，R-16、R-17 已修复，182 项回归与回环仓库中断重试通过 | 按授权提交、推送、建 PR、检查后合并，在主干只验证，不上传或部署 |

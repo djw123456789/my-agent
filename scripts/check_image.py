@@ -20,7 +20,14 @@ def check(condition: bool, message: str) -> None:
         raise RuntimeError(message)
 
 
-def verify(origin: str, token: str, restart) -> None:
+def check_health(health: dict, expected_version: str | None) -> None:
+    """发布检查要核对应用实际返回的版本，避免只改镜像标签。"""
+    check(health.get("status") == "ok", "健康检查失败")
+    if expected_version is not None:
+        check(health.get("version") == expected_version, "服务版本与发行标签不一致")
+
+
+def verify(origin: str, token: str, restart, expected_version: str | None = None) -> None:
     """以固定回复模式走业务接口，绝不把令牌写入日志。"""
 
     def request(path, data=None, auth=True):
@@ -37,7 +44,7 @@ def verify(origin: str, token: str, restart) -> None:
     check("My Agent" in html and bool(assets), "首页未引用生产资源")
     for path in [*assets, "/my-agent-fox.png"]:
         check(bool(request(path, auth=False)), f"空资源 {path}")
-    check(json.loads(request("/health", auth=False))["status"] == "ok", "健康检查失败")
+    check_health(json.loads(request("/health", auth=False)), expected_version)
     try:
         request("/api/conversations", auth=False)
     except HTTPError as exc:
@@ -56,6 +63,7 @@ def verify(origin: str, token: str, restart) -> None:
     )
 
     origin = restart()
+    check_health(json.loads(request("/health", auth=False)), expected_version)
     replay = json.loads(request(path, payload))
     check(replay == {**first, "replayed": True}, "重建后未能重放原始回复")
     check(len(json.loads(request(path))["items"]) == 2, "历史丢失或重复写入")
@@ -65,6 +73,7 @@ def verify(origin: str, token: str, restart) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", nargs="?", default="my-agent:local")
+    parser.add_argument("--expected-version", help="应由 /health 返回的应用版本，例如 0.1.0")
     args = parser.parse_args()
     project = "my-agent-check-" + secrets.token_hex(6)
     with tempfile.TemporaryDirectory() as temp:
@@ -106,7 +115,7 @@ def main() -> None:
             return "http://" + address
 
         try:
-            verify(start(), token, start)
+            verify(start(), token, start, args.expected_version)
         except Exception:
             compose("logs", "--tail", "30", "agent")
             raise
