@@ -19,6 +19,7 @@ from app.agent.responder import FixedResponder, Responder
 from app.api.errors import register_error_handlers
 from app.api.middleware import request_context_middleware
 from app.api.routes import api_router, health_router
+from app.api.web import mount_web
 from app.chat.service import ChatService
 from app.chat.sqlite_store import SQLiteConversationStore
 from app.chat.store import ConversationStore
@@ -69,6 +70,9 @@ def create_app(
         version=__version__,
         lifespan=lifespan,
     )
+    if resolved_settings.web_dist is not None:
+        mount_web(app, resolved_settings.web_dist)
+
     resolved_store = (
         store if store is not None else SQLiteConversationStore(resolved_settings.db_path)
     )

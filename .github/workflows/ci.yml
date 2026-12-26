@@ -103,3 +103,13 @@ jobs:
 
       - name: Run lightweight Playwright E2E
         run: npm --prefix frontend run test:e2e
+
+  image:
+    name: Image Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the combined web and API image
+        run: docker build --build-arg VCS_REF="$GITHUB_SHA" -t "my-agent:$GITHUB_SHA" .
+      - name: Verify health, authentication and persistence after recreation
+        run: python3 scripts/check_image.py "my-agent:$GITHUB_SHA"

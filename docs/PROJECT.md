@@ -1,14 +1,14 @@
 # My Agent 开发进度与 AI 交接
 
-**最后更新 2026-12-26（北京时间） · M4 用户亲测通过，复审修复 R-13、R-14，独立全量检查通过。**
+**最后更新 2026-12-26（北京时间） · M4 已合并。M5.1 用户亲测通过，复审修复 R-15，本地全量与镜像重建检查通过。未发布镜像或上线。**
 
 任何接手本项目的 AI 都必须阅读并持续维护本文件。这里集中记录当前进度和下一步，技术决策见 [架构与工程规范](ARCHITECTURE.md)，运行命令见 [README](../README.md)，AI 操作规则见 [AGENTS.md](../AGENTS.md)。
 
 ## 现在从哪里接手
 
 - **目标**　参考 nanobot 开发个人 AI 助手。用户通过终端和网页对话，助手能调用模型和工具、保存会话，最终以 Docker 镜像在 Linux 服务器上线并演练回退。用户的学习目标是亲自经历每一步工程迭代。
-- **工作现场**　M4 在 `feat/sqlite-persistence`，从 `7a4650e` 独立拆分。已隔离本地容器改动，保留 12 月 22、23、25 日已有审计日志变更。
-- **下一项任务**　按授权提交、推送 M4，PR 检查通过后 squash 合并，再以合并结果为基线交付本地容器模块。
+- **工作现场**　M4 [PR #23](https://github.com/djw123456789/my-agent/pull/23) 已合并为 `de0d479`，与测试分支文件树一致。M5.1 `feat/docker-local` 从该合并点独立提交。保留 12 月 22、23、25 日已有审计日志变更。
+- **下一项任务**　M5.1 按授权推送并创建 PR，标题、基础、E2E、镜像检查通过后 squash 合并。随后规划 M5.2 的镜像仓库、版本标签与摘要核验，明确部署环境和数据回退方案。
 
 ## 路线与验收
 
@@ -28,8 +28,55 @@
 | 前端 Hooks 重构 | 拆分 App 状态与副作用 | 已通过 PR #19 合并为 `87e8775`：三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过，新增 `frontend/src/hooks/` 下 6 个模块与 2 个测试文件（新增 10 项），`App.tsx` 由 751 行降至 102 行；frontend 54 项与 E2E 4 项通过；远端与本地 `refactor/web-hooks` 分支已清理 |
 | M2 | 真实模型 | 已通过 PR #21 合并为 `cddebe8`：三项 CI（`PR Title`、`Backend Checks`、`E2E Checks`）全部通过，backend 58 项、cli 9 项、frontend 54 项、Playwright E2E 4 项通过；单次真实 `deepseek-flash` 联调 200 OK（`req_66050a4a7217496a`，`total_tokens=76`，历史与日志脱敏核对通过） |
 | M3 | LangGraph 工具调用 | 12 项离线测试通过，R-10 与 R-11 已修复，用户验收通过。PR #22 三项 CI 通过，已合入 main（`7a4650e`），线上模型未验证 |
-| M4 | SQLite 持久化 | 用户亲测通过，CLI 与 Chrome 跨进程重启验证通过。复审修复 R-13、R-14，SQLite 专项 15 项通过，待 PR 检查 |
-| M5 | Docker 与服务器上线 | 本地容器交付另行评审。远端发布与回退待验证 |
+| M4 | SQLite 持久化 | 用户亲测通过，R-13、R-14 已修复，SQLite 专项 15 项通过。PR #23 三项 CI 通过，已合入 main（`de0d479`） |
+| M5 | Docker 与服务器上线 | M5.1 用户亲测通过，R-15 已修复，160 项测试及本地镜像重建验证通过。待远端 CI，未发布镜像、部署 Linux 或演练跨版本回退 |
+
+## M5.1 本地容器交付
+
+[Dockerfile](../Dockerfile) 以 Node 22、uv 和 Python 3.12 分阶段构建，FastAPI 同源提供首页、图标、静态资源和 API。未配置 MY_AGENT_WEB_DIST 时保留 Vite 开发方式。[Compose](../compose.yaml) 使用单 worker、只读根文件系统、本机回环地址和独立 SQLite 卷。新增 Image Checks，仅构建和验证，未配置发布。
+
+**AI 验证**　新增页面测试最初 2 项失败、1 项通过，接入后 3 项通过。全量检查通过，后端 81、CLI 9、前端 54、Playwright 4 项。构建 my-agent:m5-local，运行 [镜像检查](../scripts/check_image.py)，容器重建后命中同 ID 重放，历史 2 条（req_c0bab95bf8964766）。另用真实 CLI 和 Chrome 访问容器，分别发送一条消息，重建后恢复 4 条，页面异常 0，运行 UID 10001。临时卷、测试容器和 E2E 报告已清理。固定回复模式，真实模型调用 0 次。同镜像重建不覆盖跨版本回退。
+
+**用户验收**　2026-12-26 用户确认 M5.1 原功能亲测通过。R-15 修复由 AI 复测，尚无单独的用户复测反馈。
+
+**复审复测**　原先缺少首页引用的脚本时，首页 200、脚本 404。新增 5 项异常测试先失败，修复后页面专项 8 项通过。`./scripts/check.sh` 和 Playwright 通过，后端 93、CLI 9、前端 54、E2E 4 项。重建 `my-agent:m5-local` 后镜像检查通过（`req_72c1a3738b01445d`），Chrome 与 CLI 联调重建后各可见四条历史，页面异常 0、UID 10001。已清理一次性卷、容器和 E2E 报告，未调用真实模型。
+
+<a id="M5-check"></a>
+### M5.1 亲手验收（原功能用户验收通过）
+
+在 Docker Desktop 已运行的 Mac 上使用一个终端，从仓库根目录操作。要求 Docker Compose v2 及以上、Python 3 和 openssl。使用临时令牌、固定回复和独立测试卷，不读取日常会话、不调用真实模型。首次构建需要联网。
+
+1. 运行以下命令，预期镜像检查报告首页、资源、健康检查、401、重建、两条历史和幂等重放通过。脚本自动移除它创建的容器和卷。
+
+   ```bash
+   docker build -t my-agent:m5-local .
+   python3 scripts/check_image.py my-agent:m5-local
+   ```
+
+   复测 R-15 时在根目录运行 `uv --directory backend run --locked pytest tests/test_web_dist.py -v`。应有 8 项通过。临时目录模拟缺入口、脚本、样式、空脚本及资源路径越界，必须在建库前拒绝启动。恢复完整资源后首页、脚本、样式、健康检查和 API 正常。测试不改动实际构建目录。
+
+2. 在同一终端创建独立的手动验收环境。看到 Healthy 后，最后一行打印本次临时令牌。
+
+   ```bash
+   export COMPOSE_PROJECT_NAME="m5-demo-$(openssl rand -hex 5)"
+   export MY_AGENT_IMAGE=my-agent:m5-local MY_AGENT_PORT=18147
+   export MY_AGENT_ENV_FILE="$(mktemp)"
+   token=$(openssl rand -hex 24)
+   printf 'MY_AGENT_RESPONDER_MODE=fixed\nMY_AGENT_ACCESS_TOKEN=%s\n' "$token" > "$MY_AGENT_ENV_FILE"
+   docker compose up -d --wait --pull never
+   echo "$token"
+   ```
+
+3. 打开 http://127.0.0.1:18147 ，先输入错误令牌，预期显示 401 或未授权提示。改用上一步令牌，点击「进入会话」，点击「开启新对话」，发送「容器重建验证」，应收到第 1 条固定回复。
+4. 执行 `docker compose up -d --force-recreate --wait --pull never`。刷新网页并重新输入同一令牌，应恢复一问一答；继续发送「继续」，应收到第 2 条固定回复。端口占用时将 MY_AGENT_PORT 换为空闲端口，重新执行启动命令并访问对应端口。
+5. 故障时运行 `docker compose ps` 和 `docker compose logs --tail 40 agent`，反馈步骤、预期、实际及脱敏请求 ID，勿公开临时令牌。只在本次随机测试项目所在的终端执行以下清理，日常服务停机请用 `docker compose down` 保留数据卷。
+
+   ```bash
+   if [[ "$COMPOSE_PROJECT_NAME" == m5-demo-* ]]; then
+     docker compose down --volumes && rm -i "$MY_AGENT_ENV_FILE"
+   fi
+   unset COMPOSE_PROJECT_NAME MY_AGENT_IMAGE MY_AGENT_PORT MY_AGENT_ENV_FILE token
+   ```
 
 ## M4 已确认方案与实现
 
@@ -198,6 +245,7 @@ M3 复审问题已修复并通过本地复测，用户已反馈亲测通过。�
 | R-12 失败工具摘要写入阻止会话释放 | 已修复并复测 | 注入摘要写入失败后原本重试 409。失败路径使用保存点，保留轮次释放。故障解除后同 ID 重试 200，历史仅两条，失败摘要写入错误可查日志 |
 | R-13 锁库后会话持续冲突 | 已修复并复测 | 提交与失败清理均受阻时，解锁后原本持续 409。下一次发送前按原请求补记终态及摘要，读锁、写锁和迟到清理均已复测 |
 | R-14 缺表仍可启动 | 已修复并复测 | 版本正确但缺消息表时，原先启动成功、历史查询 500。迁移提交及恢复前核对关键表、列和运行态唯一索引，缺失时拒绝启动 |
+| R-15 构建资源缺失仍返回健康 | 已修复并复测 | 启动时解析首页直接引用的脚本、样式及模块预加载文件，检查静态目录范围和非空内容。无入口脚本或资源缺失时在打开数据库前报错退出 |
 
 **复审建议（非阻塞）**
 - `--base-url`、`--timeout`、`-v` 只能写在子命令前，`my-agent health --timeout 5` 会被参数解析拒绝；可保持现状并在 README 说明，或支持子命令后置。
@@ -278,4 +326,7 @@ M3 复审问题已修复并通过本地复测，用户已反馈亲测通过。�
 | 2026-12-23 | M3 合并并同步主干 | PR #22 已 squash 合并为 `7a4650e`，GitHub 确认 merged。与 `ba31a8f` 的文件树差异为空，已快进 main 并核实本地与远端功能分支均已删除 | M4 方案待确认，尚未编码 |
 | 2026-12-23 | M4 开工前核对 | main 基线 7a4650e，Python sqlite3 使用 SQLite 3.53.2。test_chat_api.py、test_time_tool.py 共 23 项通过，未创建或迁移数据库 | 确认范围后建分支，测试先行 |
 | 2026-12-23 | M4.1–4 SQLite 持久化、迁移备份、事务恢复与工具摘要 | 分支 feat/sqlite-persistence。修复 R-12 后 ./scripts/check.sh 后端 78、CLI 9、前端 54 项及构建通过，Playwright 4 项通过，跨进程联调通过，未提交 | 待用户亲测、复审和 PR 授权 |
+| 2026-12-26 | M5.1 本地 Docker 单镜像、Compose 持久卷与 CI 镜像检查 | 148 项本地测试通过，镜像冒烟和 Chrome、CLI 跨容器验证通过。M4 用户验收仍待反馈，未提交、未发布 | 用户验收、复审和分模块提交，再推进发布与服务器验证 |
 | 2026-12-26 | M4 用户验收与复审修复 | 用户确认亲测通过。R-13、R-14 已修复，新增 7 个用例，独立 M4 全量 152 项通过，未调用真实模型 | 按授权推送、创建 PR，检查通过后合并 |
+| 2026-12-26 | M4 PR #23 合并 | 头提交 `89dbe8f`，三项 CI 通过，无待处理审查。已 squash 合并为 `de0d479`，核对文件树一致并快进本地主干 | M5.1 从此基线独立交付 |
+| 2026-12-26 | M5.1 用户验收与复审修复 | 用户确认亲测通过。R-15 已修复，160 项本地测试、镜像检查及 Chrome 与 CLI 重建验证通过，未发布 | 推送、创建 PR，远端四项检查通过后合并 |
