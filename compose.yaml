@@ -1,0 +1,23 @@
+services:
+  agent:
+    image: ${MY_AGENT_IMAGE:-my-agent:local}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MY_AGENT_PORT:-8000}:8000"
+    env_file:
+      - ${MY_AGENT_ENV_FILE:-./backend/.env}
+    environment:
+      MY_AGENT_DB_PATH: /data/my-agent.sqlite3
+      MY_AGENT_WEB_DIST: /srv/web
+    volumes:
+      - chat-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  chat-data:

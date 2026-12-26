@@ -23,6 +23,21 @@ scripts/check.sh    本地与 CI 共用的一键基础质量检查脚本
 - Node.js 22+ 与 npm（前端开发、构建、检查与 commitlint 校验）
 - Google Chrome（轻量端到端测试默认使用系统 Chrome，可用 `PLAYWRIGHT_CHANNEL` 覆盖）
 
+## 用 Docker 运行前后端
+
+在仓库根目录执行，要求 Docker 引擎和 Compose 插件。以下离线模型测试自动生成临时配置和独立卷，构建阶段需联网拉取基础镜像和依赖。
+
+```bash
+docker build -t my-agent:local .
+python3 scripts/check_image.py my-agent:local
+```
+
+日常运行前，先按下方后端配置说明准备私有 `backend/.env`。选择 `fixed` 可避免模型费用。执行 `docker compose up -d --wait --pull never`，在 [本机网页](http://127.0.0.1:8000) 登录，CLI 也使用这个端口。无需另启 Vite 或后端。容器内使用 UID 10001、只读根文件系统和单个 worker，健康检查访问 `/health`。
+
+- 可由宿主环境变量 `MY_AGENT_IMAGE`、`MY_AGENT_ENV_FILE`、`MY_AGENT_PORT` 指定镜像、私有配置文件和本机端口。宿主端口仅绑定 127.0.0.1。容器的数据库固定在命名卷 `chat-data` 的 `/data/my-agent.sqlite3`，不会导入宿主开发库。
+- 重建使用 `docker compose up -d --force-recreate --wait --pull never`。保持项目名不变以复用同一卷。停止用 `docker compose down`，加 `--volumes` 会删除历史。日志用 `docker compose logs --tail 40 agent`。
+- 本地构建默认修订标签为 local。CI 传入 VCS_REF 写入提交 SHA，只验证构建和启动，未自动发布。手动验证与清理见 [M5.1 验收](docs/PROJECT.md#M5-check)。
+
 ## 快速开始
 
 ### 1. 运行基础质量检查（干净检出可直接执行）

@@ -70,6 +70,8 @@ class Settings(BaseSettings):
     # 个人访问令牌（必填），使用 SecretStr 防止在 repr 或校验错误中暴露明文
     access_token: SecretStr
     log_level: LogLevel = "INFO"
+    # 开发时由 Vite 提供页面，镜像显式配置前端构建目录。
+    web_dist: Path | None = None
     # 默认路径与启动目录无关，部署时可指向持久卷。
     db_path: Path = Path(__file__).resolve().parents[1] / "data" / "my-agent.sqlite3"
     # 单条用户消息最大允许字符数
