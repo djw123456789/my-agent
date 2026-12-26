@@ -1,6 +1,7 @@
+import { resolve } from 'node:path'
 import { defineConfig, devices } from '@playwright/test'
 
-// 仅用于本地与 CI 临时内存后端进程的测试令牌，不用于任何真实环境。
+// 仅用于本地与 CI 临时 SQLite 后端进程的测试令牌，不用于任何真实环境。
 const E2E_ACCESS_TOKEN = 'e2e-playwright-token-20261221-9f4c2a7b'
 const E2E_BACKEND_PORT = 8010
 const E2E_FRONTEND_PORT = 5174
@@ -43,6 +44,7 @@ export default defineConfig({
       url: `${backendUrl}/health`,
       env: {
         MY_AGENT_ACCESS_TOKEN: E2E_ACCESS_TOKEN,
+        MY_AGENT_DB_PATH: resolve(import.meta.dirname, 'test-results', 'chat.sqlite3'),
         MY_AGENT_RESPONDER_MODE: 'fixed',
         MY_AGENT_MAX_INPUT_CHARS: '4000',
         MY_AGENT_REPLY_TIMEOUT_SECONDS: '30',

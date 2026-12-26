@@ -1,6 +1,6 @@
 """会话存储协议与 M1 线程安全内存实现。
 
-一致性约束（内存与后续 SQLite 实现均须遵守）：
+一致性约束（内存与 SQLite 实现均须遵守）：
 1. ``(conversation_id, client_message_id)`` 联合唯一；同一 ID 重试时文本必须与原请求一致。
 2. 同一会话同一时刻最多存在一个 ``running`` 轮次。
 3. 仅当轮次成功完成时，用户消息与助手回复才一并写入会话历史；超时/失败/中断轮次不留半截消息。
@@ -51,7 +51,7 @@ class BeginTurnResult:
 class ConversationStore(Protocol):
     """对话服务所依赖的会话存储抽象协议。
 
-    事务边界约定（适用于内存锁与后续 SQLite 实现）：
+    事务边界约定（适用于内存锁与 SQLite 实现）：
     - ``begin_turn``、``complete_turn``、``fail_turn`` 各自构成独立的原子短写事务；
     - 外部模型/工具执行期间不跨越存储事务；
     - ``fail_turn`` 为条件迁移（仅 ``running -> failed | interrupted``），不覆盖 ``completed``。
@@ -87,8 +87,10 @@ class ConversationStore(Protocol):
         """原子地写入本轮用户消息与助手回复，更新轮次完成状态与会话活动时间。"""
         ...
 
-    def fail_turn(self, turn_id: str, status: TurnStatus, error_code: str) -> bool:
-        """仅当轮次仍处于 ``running`` 时将其标记为失败或中断；若已完成则不覆盖并返回 False。"""
+    def fail_turn(
+        self, turn_id: str, status: TurnStatus, error_code: str, *, request_id: str | None = None
+    ) -> bool:
+        """仅释放仍在运行的轮次。传入 request_id 时只允许更新该次请求。"""
         ...
 
     def get_turn_messages(self, turn_id: str) -> tuple[Message, Message]:
@@ -96,7 +98,7 @@ class ConversationStore(Protocol):
         ...
 
 
-def _collapse_single_line(raw: str) -> str:
+def collapse_single_line(raw: str) -> str:
     """将空白与换行折叠为单个空格并去除首尾空白，避免会话标题出现多行控制字符。"""
     return " ".join(raw.split())
 
@@ -120,7 +122,7 @@ class InMemoryConversationStore:
 
     def create_conversation(self, title: str | None = None) -> Conversation:
         """创建新会话；显式提供非空标题时标记 ``has_custom_title=True``，后续不再自动覆盖。"""
-        cleaned_title = _collapse_single_line(title or "")
+        cleaned_title = collapse_single_line(title or "")
         has_custom = bool(cleaned_title)
         now = utc_now()
         conversation = Conversation(
@@ -283,7 +285,7 @@ class InMemoryConversationStore:
             )
             user_copy, reply_copy = replace(user_msg), replace(reply_msg)
             new_title = (
-                _collapse_single_line(turn.user_text)[:TITLE_MAX_CHARS] or DEFAULT_TITLE
+                collapse_single_line(turn.user_text)[:TITLE_MAX_CHARS] or DEFAULT_TITLE
                 if (next_seq == 1 and not conversation.has_custom_title)
                 else None
             )
@@ -309,7 +311,9 @@ class InMemoryConversationStore:
         )
         return user_copy, reply_copy
 
-    def fail_turn(self, turn_id: str, status: TurnStatus, error_code: str) -> bool:
+    def fail_turn(
+        self, turn_id: str, status: TurnStatus, error_code: str, *, request_id: str | None = None
+    ) -> bool:
         """条件释放运行中轮次（对应 SQLite ``WHERE id = ? AND status = 'running'``）。
 
         若轮次在 ``complete_turn`` 中已完成提交（``completed``），即使后续返回阶段发生异常，
@@ -324,6 +328,9 @@ class InMemoryConversationStore:
                     turn_id,
                     current,
                 )
+                return False
+            if request_id is not None and turn.request_id != request_id:
+                logger.info("跳过轮次失败状态更新，原请求已被重试 turn_id=%s", turn_id)
                 return False
             turn.status = status
             turn.error_code = error_code
