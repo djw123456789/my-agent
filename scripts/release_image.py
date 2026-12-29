@@ -76,7 +76,7 @@ class Release:
 
     @property
     def image(self) -> str:
-        return f"ghcr.io/{self.repository.lower()}"
+        return f"ghcr.io/{self.package}"
 
     @property
     def tags(self) -> tuple[str, str]:
@@ -167,25 +167,90 @@ class Release:
         report(f"本地镜像检查通过 {image_id}")
         return image_id
 
+    @property
+    def package(self) -> str:
+        """与曾公开的旧包隔离，源代码仓库标签仍指向原仓库。"""
+        return f"{self.repository.lower()}-private"
+
+    @property
+    def marker(self) -> str:
+        return f"{self.image}:privacy-check"
+
     def check_visibility(self, token: str) -> None:
-        """拒绝写入个人账号的同名公开包。404 可能是新包或未列出的私有包。"""
-        owner, name = self.repository.lower().split("/")
+        """仅接受明确的 private。404 也可能表示当前令牌没有权限。"""
+        owner, name = self.package.split("/")
         url = f"https://api.github.com/users/{owner}/packages/container/{name}"
         request = Request(url, headers={"Authorization": f"Bearer {token}"})
+        with urlopen(request, timeout=15) as response:
+            if json.load(response).get("visibility") != "private":
+                raise RuntimeError("同名镜像包已公开或可见性异常，停止私有发布")
+
+    def check_private(self, token: str) -> None:
+        """先证明登录后能读，再不带工作流凭据检查同一个清单。"""
+        self.check_visibility(token)
+        digest = remote_digest(self.marker)
+        if not digest:
+            raise RuntimeError("无法读取私有占位镜像，请先完成初始化")
+        auth = Request(
+            f"https://ghcr.io/token?service=ghcr.io&scope=repository:{self.package}:pull"
+        )
         try:
-            with urlopen(request, timeout=15) as response:
-                if json.load(response).get("visibility") != "private":
-                    raise RuntimeError("同名镜像包已公开或可见性异常，停止私有发布")
+            with urlopen(auth, timeout=15) as response:
+                anonymous = json.load(response).get("token")
+            if not anonymous:
+                raise RuntimeError("GHCR 匿名授权响应异常")
+            manifest = Request(
+                f"https://ghcr.io/v2/{self.package}/manifests/{digest}",
+                headers={
+                    "Authorization": f"Bearer {anonymous}",
+                    "Accept": (
+                        "application/vnd.oci.image.manifest.v1+json, "
+                        "application/vnd.docker.distribution.manifest.v2+json"
+                    ),
+                },
+            )
+            with urlopen(manifest, timeout=15):
+                raise RuntimeError("占位镜像可匿名读取，停止发布")
+        except HTTPError as exc:
+            if exc.code not in (401, 403):
+                raise
+        report(f"私有检查通过 {self.marker} 已授权可读，匿名访问被拒")
+
+    def initialize(self, token: str) -> None:
+        """首次只发送内联 Dockerfile，不发送工作区或应用镜像。"""
+        self.check_context()
+        try:
+            self.check_visibility(token)
         except HTTPError as exc:
             if exc.code != 404:
                 raise
+            report(f"初始化空白占位镜像 {self.marker}")
+            subprocess.run(
+                [
+                    "docker",
+                    "buildx",
+                    "build",
+                    "--platform",
+                    self.platform,
+                    "--provenance=false",
+                    "--push",
+                    "--tag",
+                    self.marker,
+                    "-",
+                ],
+                # 空目录使清单包含有效的层列表，避免部分 BuildKit 导出 layers: null。
+                input='FROM scratch\nWORKDIR /placeholder\nCMD ["/placeholder"]\n',
+                text=True,
+                check=True,
+            )
+        self.check_private(token)
 
     def publish(self, image_id: str, token: str) -> str:
         """先按提交摘要回拉复验，成功后再写入发行版本。已有版本绝不重发。"""
         self.check_context()
         if self.inspect(self.local) != image_id:
             raise RuntimeError("本地镜像与已通过检查的镜像不一致")
-        self.check_visibility(token)
+        self.check_private(token)
         commit_ref, version_ref = (f"{self.image}:{tag}" for tag in self.tags)
         if remote_digest(version_ref) is not None:
             raise RuntimeError(f"拒绝覆盖已有镜像标签 {version_ref}")
@@ -209,7 +274,7 @@ class Release:
         self.smoke(pinned)
 
         # 回拉和容器重建有时间开销。写发行标签前重新确认包及两个引用的状态。
-        self.check_visibility(token)
+        self.check_private(token)
         if remote_digest(commit_ref) != digest:
             raise RuntimeError(f"复验期间提交标签已改变 {commit_ref}，停止发布")
         if remote_digest(version_ref) is not None:
@@ -219,13 +284,14 @@ class Release:
         report(f"已推送 {version_ref}，等待摘要复核")
         if remote_digest(version_ref) != digest or remote_digest(commit_ref) != digest:
             raise RuntimeError("远端两标签与已复验的清单摘要不一致，禁止部署")
+        self.check_private(token)
         report(f"回拉复验通过 {self.version} {self.platform} {pinned}")
         return pinned
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("check-ci", "build", "publish"))
+    parser.add_argument("stage", choices=("check-ci", "build", "initialize", "publish"))
     parser.add_argument("version")
     parser.add_argument("--revision", default=os.getenv("GITHUB_SHA", ""))
     parser.add_argument("--repository", default=os.getenv("GITHUB_REPOSITORY", ""))
@@ -240,10 +306,15 @@ def main() -> None:
         if output := os.getenv("GITHUB_OUTPUT"):
             with Path(output).open("a", encoding="utf-8") as file:
                 print(f"image_id={image_id}", file=file)
-    elif args.stage == "publish":
+    else:
         # 只在此步骤使用短期令牌，避免传给 Docker 或镜像检查子进程。
         token = os.environ.pop("GH_TOKEN", "")
-        if not args.image_id or not token:
+        if not token:
+            parser.error("初始化或发布需要工作流令牌")
+        if args.stage == "initialize":
+            candidate.initialize(token)
+            return
+        if not args.image_id:
             parser.error("发布需要已通过检查的镜像 ID 和工作流令牌")
         candidate.publish(args.image_id, token)
 

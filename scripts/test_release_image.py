@@ -48,7 +48,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_version_and_tags(self):
         self.assertEqual(self.candidate.tags, (f"sha-{SHA}", VERSION))
-        self.assertEqual(self.candidate.image, "ghcr.io/demo/my-agent")
+        self.assertEqual(self.candidate.image, "ghcr.io/demo/my-agent-private")
         for version in ["latest", VERSION[1:], VERSION + "\n", "v9999.0.0", VERSION + ";id"]:
             with self.subTest(version=version), self.assertRaises(ValueError):
                 release.Release(version, SHA, REPOSITORY, "linux/amd64")
@@ -139,11 +139,74 @@ class ReleaseTests(unittest.TestCase):
         for status in [403, 404, 500]:
             failure = HTTPError("https://api.github.com/", status, "error", {}, None)
             with patch.object(release, "urlopen", side_effect=failure):
-                if status == 404:
+                with self.assertRaises(HTTPError):
                     self.candidate.check_visibility("test-token")
-                else:
-                    with self.assertRaises(HTTPError):
-                        self.candidate.check_visibility("test-token")
+
+    def test_missing_package_blocks_real_push(self):
+        failure = HTTPError("https://api.github.com/", 404, "missing", {}, None)
+        with (
+            patch.object(release, "urlopen", side_effect=failure),
+            patch.object(release.Release, "inspect", return_value=IMAGE_ID),
+            patch.object(release, "docker") as docker,
+            self.assertRaises(HTTPError),
+        ):
+            self.publish()
+        docker.assert_not_called()
+
+    def test_anonymous_access_blocks_real_push(self):
+        for response in [BytesIO(b'{"token":"anon"}'), HTTPError("url", 500, "", {}, None)]:
+            with (
+                patch.object(release.Release, "check_visibility"),
+                patch.object(release.Release, "inspect", return_value=IMAGE_ID),
+                patch.object(release, "remote_digest", return_value=DIGEST),
+                patch.object(release, "urlopen", side_effect=[response, BytesIO(b"{}")]) as get,
+                patch.object(release, "docker") as docker,
+                self.assertRaises((RuntimeError, HTTPError)),
+            ):
+                self.publish()
+            docker.assert_not_called()
+            self.assertIsNone(get.call_args_list[0].args[0].get_header("Authorization"))
+
+    def test_private_requires_authenticated_marker(self):
+        with (
+            patch.object(release.Release, "check_visibility"),
+            patch.object(release, "remote_digest", return_value=None),
+            self.assertRaisesRegex(RuntimeError, "占位"),
+        ):
+            self.candidate.check_private("test-token")
+
+    def test_initialize_pushes_only_scratch_then_verifies(self):
+        missing = HTTPError("url", 404, "", {}, None)
+        denied = HTTPError("url", 403, "", {}, None)
+        with (
+            patch.object(
+                release,
+                "urlopen",
+                side_effect=[missing, BytesIO(b'{"visibility":"private"}'), denied],
+            ),
+            patch.object(release, "remote_digest", return_value=DIGEST) as inspect,
+            patch.object(subprocess, "run") as run,
+        ):
+            self.candidate.initialize("test-token")
+        run.assert_called_once()
+        args, kwargs = run.call_args
+        self.assertEqual(args[0][-1], "-")
+        self.assertIn("--push", args[0])
+        self.assertIn(self.candidate.image + ":privacy-check", args[0])
+        self.assertEqual(
+            kwargs["input"].splitlines(),
+            ["FROM scratch", "WORKDIR /placeholder", 'CMD ["/placeholder"]'],
+        )
+        inspect.assert_called_once_with(self.candidate.image + ":privacy-check")
+
+    def test_initialize_never_writes_known_public_package(self):
+        with (
+            patch.object(release, "urlopen", return_value=BytesIO(b'{"visibility":"public"}')),
+            patch.object(subprocess, "run") as run,
+            self.assertRaisesRegex(RuntimeError, "公开"),
+        ):
+            self.candidate.initialize("test-token")
+        run.assert_not_called()
 
     def test_private_package_is_accepted_without_logging_token(self):
         with patch.object(
@@ -151,7 +214,51 @@ class ReleaseTests(unittest.TestCase):
         ) as get:
             self.candidate.check_visibility("test-token")
         self.assertEqual(get.call_args.args[0].get_header("Authorization"), "Bearer test-token")
+        self.assertTrue(get.call_args.args[0].full_url.endswith("/container/my-agent-private"))
         self.assertNotIn("test-token", str(self.report.call_args_list))
+
+    def test_initialize_reuses_private_marker_without_pushing(self):
+        denied = HTTPError("url", 401, "", {}, None)
+        with (
+            patch.object(release.Release, "check_visibility"),
+            patch.object(release, "remote_digest", return_value=DIGEST),
+            patch.object(
+                release, "urlopen", side_effect=[BytesIO(b'{"token":"anon"}'), denied]
+            ) as get,
+            patch.object(subprocess, "run") as run,
+        ):
+            self.candidate.initialize("test-token")
+        run.assert_not_called()
+        request = get.call_args.args[0]
+        self.assertEqual(
+            request.full_url, f"https://ghcr.io/v2/demo/my-agent-private/manifests/{DIGEST}"
+        )
+        self.assertEqual(request.get_header("Authorization"), "Bearer anon")
+
+    def test_initialize_denies_non_main_and_unknown_visibility(self):
+        with patch.object(subprocess, "run") as run:
+            with (
+                patch.dict(os.environ, GITHUB_REF="refs/heads/dev"),
+                self.assertRaises(RuntimeError),
+            ):
+                self.candidate.initialize("test-token")
+            with (
+                patch.object(release, "urlopen", side_effect=HTTPError("url", 403, "", {}, None)),
+                self.assertRaises(HTTPError),
+            ):
+                self.candidate.initialize("test-token")
+            run.assert_not_called()
+
+    def test_privacy_loss_prevents_version_or_success(self):
+        self.prepare_publish()
+        self.private.side_effect = [None, RuntimeError("公开")]
+        with self.assertRaisesRegex(RuntimeError, "公开"):
+            self.publish()
+        self.assertEqual(self.remote, {self.commit_ref: DIGEST})
+        self.private.side_effect = [None, None, RuntimeError("公开")]
+        with self.assertRaisesRegex(RuntimeError, "公开"):
+            self.publish()
+        self.assertNotIn("回拉复验通过", str(self.report.call_args_list))
 
     def test_registry_failures_are_not_missing_tags(self):
         for error in ["unauthorized", "connection refused", "token endpoint not found", ""]:
@@ -164,10 +271,10 @@ class ReleaseTests(unittest.TestCase):
                 ),
                 self.assertRaises(subprocess.CalledProcessError),
             ):
-                release.remote_digest("ghcr.io/demo/my-agent:v0.1.0")
+                release.remote_digest("ghcr.io/demo/my-agent-private:v0.1.0")
 
     def test_known_missing_reference_and_corrupt_digest(self):
-        ref = "ghcr.io/demo/my-agent:v0.1.0"
+        ref = "ghcr.io/demo/my-agent-private:v0.1.0"
         missing = subprocess.CalledProcessError(1, ["docker"], stderr=f"ERROR: {ref}: not found")
         with patch.object(release, "docker", side_effect=missing):
             self.assertIsNone(release.remote_digest(ref))
@@ -207,7 +314,7 @@ class ReleaseTests(unittest.TestCase):
         self.smoke = self.enterContext(patch.object(release.Release, "smoke"))
         self.enterContext(patch.object(release.Release, "inspect", side_effect=inspect))
         self.enterContext(patch.object(release, "remote_digest", side_effect=self.remote.get))
-        self.enterContext(patch.object(release.Release, "check_visibility"))
+        self.private = self.enterContext(patch.object(release.Release, "check_private"))
 
     def publish(self):
         return self.candidate.publish(IMAGE_ID, "test-token")
